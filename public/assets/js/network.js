@@ -162,22 +162,42 @@
   };
 
   const CATEGORY_TEMPLATES = [
-    { name: '品类A·生鲜', mult: 1.25, margin: 8,  sub: 1 },
-    { name: '品类B·日用', mult: 1.00, margin: 12, sub: 2 },
-    { name: '品类C·干货', mult: 0.70, margin: 16, sub: 3 },
-    { name: '品类D·冷链', mult: 0.45, margin: 20, sub: 0 },
-    { name: '品类E·家清', mult: 1.10, margin: 10, sub: 1 },
-    { name: '品类F·零食', mult: 0.85, margin: 14, sub: 2 },
+    { name: '品类A·生鲜', short: '生鲜', mult: 1.25, margin: 8,  sub: 1 },
+    { name: '品类B·日用', short: '日用', mult: 1.00, margin: 12, sub: 2 },
+    { name: '品类C·干货', short: '干货', mult: 0.70, margin: 16, sub: 3 },
+    { name: '品类D·冷链', short: '冷链', mult: 0.45, margin: 20, sub: 0 },
+    { name: '品类E·家清', short: '家清', mult: 1.10, margin: 10, sub: 1 },
+    { name: '品类F·零食', short: '零食', mult: 0.85, margin: 14, sub: 2 },
   ];
 
   const STORE_FACTORS = [1.30, 1.05, 0.85, 1.15, 0.65, 1.40, 0.95, 1.10, 0.75, 1.22, 0.90, 1.00];
+
+  /* 门店名：与 STORE_FACTORS 一一对应（规模因子决定该店的体量）。
+   * 门店不是一个抽象的编号——每家的选址、客群、规模都不同，
+   * 后面所有「分店」指标都必须按名字读出来，而不是「店1、店2」。 */
+  const STORE_NAMES = [
+    '中央广场店',   // 1.30 核心商圈
+    '老城店',       // 1.05 老社区
+    '新城店',       // 0.85 新交付社区
+    '大学城店',     // 1.15 校园商圈
+    '机场快线店',   // 0.65 交通枢纽
+    '城东旗舰店',   // 1.40 区域最大店
+    '科技园店',     // 0.95 写字楼商圈
+    '滨江店',       // 1.10 商业街
+    '工业园区店',   // 0.75 厂区
+    '高铁站店',     // 1.22 交通枢纽
+    '西城店',       // 0.90 成熟社区
+    '南湖店',       // 1.00 标准店
+  ];
+
+  function storeName(i) { return STORE_NAMES[i % STORE_NAMES.length]; }
 
   function buildCats(cfg) {
     const out = [];
     for (let c = 0; c < cfg.categories; c++) {
       const t = CATEGORY_TEMPLATES[c % CATEGORY_TEMPLATES.length];
       out.push({
-        name: t.name, mult: t.mult, margin: t.margin,
+        name: t.name, short: t.short, mult: t.mult, margin: t.margin,
         subIndex: c < CATEGORY_TEMPLATES.length ? t.sub : (c + 1) % cfg.categories,
       });
     }
@@ -288,6 +308,34 @@
     const catSub = new Array(C).fill(0);
     const storeFill = new Array(N).fill(0), storeDemand = new Array(N).fill(0);
     const catInvSum = new Array(C).fill(0), catInvN = new Array(C).fill(0);
+    const catInvPipeSum = new Array(C).fill(0);   // 各品类门店侧库存（含在途）
+
+    /* ---- 分品类 / 分门店的独立账本 ----
+     * 品类不是「一个总数」：每个品类有自己的需求、满足率、缺货、库存、
+     * DC 订单、产量、欠交与成本；门店同理。下面的账本保证这些数字
+     * 都能被单独读出来，而不是先加总再平均。 */
+    const catLost = new Array(C).fill(0);            // 各品类缺货件数
+    const catOwnShip = new Array(C).fill(0);          // 各品类用自己库存交付的件数
+    const catDcInvSum = new Array(C).fill(0), catDcInvN = new Array(C).fill(0);
+    const catDcOrder = new Array(C).fill(0);          // 各品类 DC 向工厂下单量
+    const catProd = new Array(C).fill(0);             // 各品类工厂产量
+    const catBacklogSum = new Array(C).fill(0);       // 各品类工厂欠交（按天累计）
+    const catShip = new Array(C).fill(0);             // 各品类 DC→门店 发货量
+    const storeLost = new Array(N).fill(0);           // 各门店缺货件数
+    const storeSub = new Array(N).fill(0);            // 各门店换货救回件数
+    const storeInvSum = new Array(N).fill(0), storeInvN = new Array(N).fill(0);
+    const storeOrderUnits = new Array(N).fill(0);     // 各门店下单件数（分散模式）
+    const storeShip = new Array(N).fill(0);           // 各门店收货件数
+    const scFill = [], scLost = [], scDemand = [], scTotal = [];   // 门店 × 品类 的满足率 / 缺货 / 需求 / 含换货满足
+    for (let s = 0; s < N; s++) {
+      scFill.push(new Array(C).fill(0));
+      scLost.push(new Array(C).fill(0));
+      scDemand.push(new Array(C).fill(0));
+      scTotal.push(new Array(C).fill(0));
+    }
+    const catFillTime = Array.from({ length: C }, () => []);   // 各品类每日满足率
+    const storeFillTime = Array.from({ length: N }, () => []); // 各门店每日满足率
+    const catSubTime = Array.from({ length: C }, () => []);
 
     const rho = cfg.autocorr;
     const innov = Math.sqrt(Math.max(0, 1 - rho * rho));
@@ -306,8 +354,12 @@
         lostUnits = 0; subUnits = 0; unmetTotal = 0;
         orderCount = 0; dcOrderCount = 0;
         outageDemand = 0; outageServed = 0;
-        for (let c = 0; c < C; c++) { catFillOwn[c] = 0; catDemand[c] = 0; catSub[c] = 0; catInvSum[c] = 0; catInvN[c] = 0; }
-        for (let s = 0; s < N; s++) { storeFill[s] = 0; storeDemand[s] = 0; }
+        for (let c = 0; c < C; c++) { catFillOwn[c] = 0; catDemand[c] = 0; catSub[c] = 0; catInvSum[c] = 0; catInvN[c] = 0; catInvPipeSum[c] = 0; catLost[c] = 0; catOwnShip[c] = 0; catDcInvSum[c] = 0; catDcInvN[c] = 0; catDcOrder[c] = 0; catProd[c] = 0; catBacklogSum[c] = 0; catShip[c] = 0; }
+        for (let s = 0; s < N; s++) {
+          storeFill[s] = 0; storeDemand[s] = 0; storeLost[s] = 0; storeSub[s] = 0;
+          storeInvSum[s] = 0; storeInvN[s] = 0; storeOrderUnits[s] = 0; storeShip[s] = 0;
+          for (let c = 0; c < C; c++) { scFill[s][c] = 0; scLost[s][c] = 0; scDemand[s][c] = 0; scTotal[s][c] = 0; }
+        }
       }
       const inOutage = cfg.dcOutage > 0 && t >= outageStart && t < outageEnd;
 
@@ -342,6 +394,7 @@
           row.push(d); rowC.push(d);
           totalDemand += d; storeDemandToday[s] += d; catDemandToday[c] += d;
           catDemand[c] += d;
+          scDemand[s][c] += d;
         }
         demSC.push(row); demStoreCat.push(rowC);
       }
@@ -353,6 +406,9 @@
 
       /* --- 2. 门店满足需求（含跨品类替代）--- */
       let servedTotal = 0, unmetToday = 0, subbedToday = 0;
+      const catOwnShipToday = new Array(C).fill(0);
+      const catSubToday = new Array(C).fill(0);
+      const storeServedToday = new Array(N).fill(0);
       for (let s = 0; s < N; s++) {
         for (let c = 0; c < C; c++) {
           const want = demSC[s][c] + storeBL[s][c];
@@ -383,6 +439,18 @@
           catSub[c] += subbed;
           subbedToday += subbed;
           storeFill[s] += shippedOwn + subbed;
+
+          // 分品类 / 分门店的独立账本
+          catOwnShip[c] += shippedOwn;
+          catLost[c] += lostNow;
+          storeLost[s] += lostNow;
+          storeSub[s] += subbed;
+          scFill[s][c] += shippedOwn;
+          scTotal[s][c] += shippedOwn + subbed;
+          scLost[s][c] += lostNow;
+          catOwnShipToday[c] += shippedOwn;
+          catSubToday[c] += subbed;
+          storeServedToday[s] += shippedOwn + subbed;
         }
       }
       unmetTotal += unmetToday;
@@ -390,6 +458,18 @@
       for (let s = 0; s < N; s++) storeDemand[s] += storeDemandToday[s];
       histFill.push(totalDemand > 0 ? servedTotal / totalDemand : 1);
       if (inOutage) { outageDemand += totalDemand; outageServed += servedTotal; }
+
+      // 逐品类、逐门店的每日满足率（只记录正式窗口）
+      if (t >= WARMUP) {
+        for (let c = 0; c < C; c++) {
+          const own = catDemandToday[c] > 0 ? catOwnShipToday[c] / catDemandToday[c] : 1;
+          catFillTime[c].push(Math.min(1, own));
+          catSubTime[c].push(catDemandToday[c] > 0 ? catSubToday[c] / catDemandToday[c] : 0);
+        }
+        for (let s = 0; s < N; s++) {
+          storeFillTime[s].push(storeDemandToday[s] > 0 ? storeServedToday[s] / storeDemandToday[s] : 1);
+        }
+      }
 
       /* --- 3. 门店补货决策（仅分散模式由门店发起）--- */
       const orderSC = [];
@@ -412,6 +492,7 @@
           row.push(q);
           ordersToday += q;
         }
+        storeOrderUnits[s] += row.reduce((a, b) => a + b, 0);
         orderSC.push(row);
       }
       histStoreOrder.push(ordersToday);
@@ -446,7 +527,7 @@
         dcOrderC[c] = Math.max(0, target - dcOH[c] - pipe - storePipe - dcBacklog[c]);
       }
       let dcOrderTotal = 0;
-      for (let c = 0; c < C; c++) dcOrderTotal += dcOrderC[c];
+      for (let c = 0; c < C; c++) { dcOrderTotal += dcOrderC[c]; catDcOrder[c] += dcOrderC[c]; }
       histDcOrder.push(dcOrderTotal);
       if (dcOrderTotal > 0) { dcOrderCount++; cumDcOrder += cfg.dcOrderCost; }
 
@@ -468,10 +549,12 @@
             if (q > 0) {
               storeArr[s][c][t + cfg.dcLead] = (storeArr[s][c][t + cfg.dcLead] || 0) + q;
               shippedFromDC += q;
+              storeShip[s] += q;
             }
             storeOpen[s][c] = wantSC[s] - q;   // 尚未发出的部分继续挂在账上
           }
           dcOH[c] -= give;
+          catShip[c] += give;
           cumShip += give * cfg.shipCost;
         }
       } else {
@@ -506,9 +589,11 @@
             if (q > 0) {
               storeArr[s][c][t + cfg.dcLead] = (storeArr[s][c][t + cfg.dcLead] || 0) + q;
               shippedFromDC += q;
+              storeShip[s] += q;
             }
           }
           dcOH[c] -= give;
+          catShip[c] += give;
           cumShip += give * cfg.shipCost;
         }
       }
@@ -545,6 +630,8 @@
         if (prodC[c] > 0) dcArr[c][t + cfg.factoryLead] = (dcArr[c][t + cfg.factoryLead] || 0) + prodC[c];
         // 欠交 = 已下单但产能不足没生产出来的部分（不能重复计入，否则会正反馈爆炸）
         dcBacklog[c] = Math.max(0, reqC[c] - prodC[c]);
+        catProd[c] += prodC[c];
+        catBacklogSum[c] += dcBacklog[c];
       }
       // 「产能不足」只统计今天新下的订单里没被生产出来的部分。
       // 不能把历史欠交也算进来：欠交会一直挂在账上，逐日累加会把同一个缺口重复计几十次。
@@ -561,10 +648,20 @@
         for (let c = 0; c < C; c++) {
           ohStore += storeOH[s][c];
           catInvSum[c] += storeOH[s][c]; catInvN[c]++;
-          pipeStore += pendingOf(storeArr[s][c], t);   // DC → 门店 在途（同样是公司自有库存）
+          const pipe = pendingOf(storeArr[s][c], t);   // DC → 门店 在途（同样是公司自有库存）
+          pipeStore += pipe;
+          // 分品类 / 分门店的库存口径统一为「在库 + 在途」
+          catInvPipeSum[c] += storeOH[s][c] + pipe;
+          storeInvSum[s] += storeOH[s][c] + pipe;
         }
+        storeInvN[s]++;
       }
-      for (let c = 0; c < C; c++) { ohDC += dcOH[c]; pipeDC += pendingOf(dcArr[c], t); } // 工厂 → DC 在途
+      for (let c = 0; c < C; c++) {
+        const dpipe = pendingOf(dcArr[c], t);
+        ohDC += dcOH[c]; pipeDC += dpipe;   // 工厂 → DC 在途
+        catDcInvSum[c] += dcOH[c] + dpipe;
+        catDcInvN[c]++;
+      }
       // 库存口径统一为「在库 + 在途」，否则集中模式（货压在 DC 与在途）和分散模式（货压在门店）
       // 的比较会被口径差异误导
       const invStore = ohStore + pipeStore;
@@ -632,6 +729,124 @@
     const safetyDCSamePos = cfg.dcSafetyZ * sdDemand * Math.sqrt(cfg.dcLead + 1);
     const upstreamRisk = cfg.dcSafetyZ * sdDemand * Math.sqrt(cfg.factoryLead + 1);
 
+    /* =================================================================
+     * 分品类 / 分门店 的独立指标
+     * -----------------------------------------------------------------
+     * 品类与门店都不是「一个总数」：每个品类有自己的需求结构、满足率、
+     * 缺货、库存位置、DC 订单、工厂产量与欠交；每家店有自己的规模、
+     * 缺货与成本。这里把它们逐个算出来，页面上才能按名字读数。
+     * ================================================================= */
+    const totalDcOrderUnits = catDcOrder.reduce((a, b) => a + b, 0);
+    const totalStoreOrderUnits = storeOrderUnits.reduce((a, b) => a + b, 0);
+
+    const catMetrics = cats.map((cat, c) => {
+      const dem = catDemand[c];
+      const ownFill = dem > 0 ? Math.min(1, catFillOwn[c] / dem) : 1;
+      const subRate = dem > 0 ? catSub[c] / dem : 0;
+      const invStore = days > 0 ? catInvPipeSum[c] / days : 0;   // 门店侧（在库+在途）
+      const invDC = catDcInvN[c] ? catDcInvSum[c] / catDcInvN[c] : 0;
+      const invTotal = invStore + invDC;
+      const dailyDem = dem / Math.max(1, days);
+      const holdCost = (catInvPipeSum[c] + catDcInvSum[c]) * cfg.holdingCost;
+      const lostCost = catLost[c] * cfg.stockoutCost;
+      const subCost = catSub[c] * cfg.subLoss;
+      const shipCost = catShip[c] * cfg.shipCost;
+      const dcOrderCost = totalDcOrderUnits > 0
+        ? cumDcOrder * (catDcOrder[c] / totalDcOrderUnits) : 0;
+      const total = holdCost + lostCost + subCost + shipCost + dcOrderCost;
+      return {
+        index: c,
+        name: cat.name,
+        short: cat.short || cat.name,
+        mult: cat.mult,
+        margin: cat.margin,
+        demand: dem,
+        dailyDemand: dailyDem,
+        served: catOwnShip[c],
+        ownFill: ownFill,
+        subUnits: catSub[c],
+        subRate: subRate,
+        totalFill: Math.min(1, ownFill + subRate),
+        lost: catLost[c],
+        lostRate: dem > 0 ? catLost[c] / dem : 0,
+        invStore: invStore,
+        invDC: invDC,
+        invTotal: invTotal,
+        invDays: dailyDem > 0 ? invTotal / dailyDem : 0,
+        dcOrder: catDcOrder[c],
+        prod: catProd[c],
+        prodRate: catDcOrder[c] > 0 ? catProd[c] / catDcOrder[c] : 1,
+        backlog: catBacklogSum[c],
+        ship: catShip[c],
+        holdCost: holdCost,
+        lostCost: lostCost,
+        subCost: subCost,
+        shipCost: shipCost,
+        dcOrderCost: dcOrderCost,
+        totalCost: total,
+        costPerUnit: catOwnShip[c] > 0 ? total / catOwnShip[c] : 0,
+        demandShare: totalDemandAll > 0 ? dem / totalDemandAll : 0,
+        costShare: totalCost > 0 ? total / totalCost : 0,
+      };
+    });
+
+    const storeMetrics = [];
+    for (let s = 0; s < N; s++) {
+      const dem = storeDemand[s];
+      const fill = dem > 0 ? Math.min(1, storeFill[s] / dem) : 1;
+      const inv = storeInvN[s] ? storeInvSum[s] / storeInvN[s] : 0;
+      const dailyDem = dem / Math.max(1, days);
+      const holdCost = storeInvSum[s] * cfg.holdingCost;
+      const lostCost = storeLost[s] * cfg.stockoutCost;
+      const subCost = storeSub[s] * cfg.subLoss;
+      const shipCost = storeShip[s] * cfg.shipCost;
+      const orderCost = totalStoreOrderUnits > 0
+        ? cumOrder * (storeOrderUnits[s] / totalStoreOrderUnits) : 0;
+      const total = holdCost + lostCost + subCost + shipCost + orderCost;
+      storeMetrics.push({
+        index: s,
+        name: storeName(s),
+        factor: sF[s],
+        demand: dem,
+        dailyDemand: dailyDem,
+        served: storeFill[s],
+        fillRate: fill,
+        lost: storeLost[s],
+        lostRate: dem > 0 ? storeLost[s] / dem : 0,
+        sub: storeSub[s],
+        subRate: dem > 0 ? storeSub[s] / dem : 0,
+        inv: inv,
+        invDays: dailyDem > 0 ? inv / dailyDem : 0,
+        orderUnits: storeOrderUnits[s],
+        ship: storeShip[s],
+        holdCost: holdCost,
+        lostCost: lostCost,
+        subCost: subCost,
+        shipCost: shipCost,
+        orderCost: orderCost,
+        totalCost: total,
+        demandShare: totalDemandAll > 0 ? dem / totalDemandAll : 0,
+        costShare: totalCost > 0 ? total / totalCost : 0,
+      });
+    }
+
+    // 门店 × 品类 的满足率矩阵（自身满足 / 含跨品类替代）
+    const scMatrix = [];
+    for (let s = 0; s < N; s++) {
+      const rowOwn = [], rowTotal = [], rowLost = [], rowDem = [];
+      for (let c = 0; c < C; c++) {
+        const d = scDemand[s][c];
+        rowOwn.push(d > 0 ? Math.min(1, scFill[s][c] / d) : 1);
+        rowTotal.push(d > 0 ? Math.min(1, scTotal[s][c] / d) : 1);
+        rowLost.push(scLost[s][c]);
+        rowDem.push(d);
+      }
+      scMatrix.push({ own: rowOwn, total: rowTotal, lost: rowLost, demand: rowDem });
+    }
+
+    const sortedStores = storeMetrics.slice().sort((a, b) => a.fillRate - b.fillRate);
+    const sortedCats = catMetrics.slice().sort((a, b) => a.ownFill - b.ownFill);
+
     const metrics = {
       fillRate: fillRate,
       lostUnits: lostUnits,
@@ -679,11 +894,25 @@
       outageFill: outageDemand > 0 ? outageServed / outageDemand : null,
       outageDays: cfg.dcOutage,
       totalRateMean: totalRateMean,
+
+      /* ---- 分品类 / 分门店（不合并、不平均，逐个列出来）---- */
+      catMetrics: catMetrics,
+      storeMetrics: storeMetrics,
+      scMatrix: scMatrix,
+      catFillTime: catFillTime,
+      catSubTime: catSubTime,
+      storeFillTime: storeFillTime,
+      worstStore: sortedStores[0],
+      bestStore: sortedStores[sortedStores.length - 1],
+      worstCat: sortedCats[0],
+      bestCat: sortedCats[sortedCats.length - 1],
+      storeNames: Array.from({ length: N }, (_, i) => storeName(i)),
     };
 
     return {
       days: days, rows: rows, metrics: metrics, params: cfg, mode: mode,
       cats: cats, storeFactors: sF,
+      storeNames: Array.from({ length: N }, (_, i) => storeName(i)),
       history: {
         demand: histTotal, storeDemand: histStore, catDemand: histCatTotal,
         dcOrder: histDcOrder, prod: histProd, orders: histStoreOrder,
@@ -759,6 +988,11 @@
         label: ALLOC_POLICIES[pol].label,
         fill: r.metrics.fillRate,
         catFill: r.metrics.catFillOwnRates,
+        catNames: r.metrics.catMetrics.map((c) => c.short),
+        catLost: r.metrics.catMetrics.map((c) => c.lost),
+        catProd: r.metrics.catMetrics.map((c) => c.prod),
+        catBacklog: r.metrics.catMetrics.map((c) => c.backlog),
+        catTotalFill: r.metrics.catMetrics.map((c) => c.totalFill),
         cost: r.metrics.totalCost,
         stockoutCost: r.metrics.stockoutCost,
         capShort: r.metrics.capShortUnits,
@@ -794,6 +1028,8 @@
     MODES: MODES,
     ALLOC_POLICIES: ALLOC_POLICIES,
     CATEGORY_TEMPLATES: CATEGORY_TEMPLATES,
+    STORE_NAMES: STORE_NAMES,
+    storeName: storeName,
     bwOf: bwOf,
     simulateNetwork: simulateNetwork,
     scenarioCompare: scenarioCompare,

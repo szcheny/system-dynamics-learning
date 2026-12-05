@@ -1008,6 +1008,20 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 24px 64px; }
 
 .wb-tables { display: grid; gap: 16px; margin-top: 18px; }
 
+/* 分品类 / 分门店 明细表与矩阵 */
+.matrix-table { min-width: 620px; }
+.matrix-table td, .matrix-table th { text-align: center; white-space: nowrap; }
+.matrix-table th:first-child, .matrix-table td.tl-first { text-align: left; position: sticky; left: 0; background: var(--panel); z-index: 1; }
+.matrix-table thead th:first-child { background: var(--bg-soft); }
+.matrix-cell { font-variant-numeric: tabular-nums; }
+.matrix-cell.mx-good { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--text); }
+.matrix-cell.mx-warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--text); }
+.matrix-cell.mx-bad { background: color-mix(in srgb, var(--danger) 20%, transparent); color: var(--text); }
+.td-key { font-weight: 600; }
+.lab-table td.tone-good { color: var(--ok); font-weight: 600; }
+.lab-table td.tone-warn { color: var(--warn); font-weight: 600; }
+.lab-table td.tone-bad { color: var(--danger); font-weight: 600; }
+
 /* =====================================================================
    09. 案例精读 ②：区域网络实验台
    ===================================================================== */

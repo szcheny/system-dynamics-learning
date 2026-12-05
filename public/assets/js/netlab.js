@@ -84,15 +84,15 @@
     },
     {
       key: 'stores', group: '② 网络结构', symbol: 'N', unit: '家', name: '门店数',
-      def: '区域内的零售门店数量。门店规模由固定因子表决定（0.65～1.40 倍），不是完全同质。',
-      where: '决定需求规模 N·d、安全库存的合并程度 √N，以及订货信号的叠加层数。',
+      def: '区域内的零售门店数量。每家店有<b>自己的店名与规模因子</b>（城东旗舰店 1.40、中央广场店 1.30、机场快线店 0.65……），不是完全同质的复制品。',
+      where: '决定需求规模 N·d、安全库存的合并程度 √N，以及订货信号的叠加层数；每一家的名字都会出现在分门店明细表与「门店 × 品类」满足率矩阵里。',
       typical: '一个区域 DC 覆盖 5～30 家门店。',
-      effect: '门店越多，需求波动被合并得越充分（安全库存按 1/√N 下降），但订单信号也更容易被逐级放大。',
+      effect: '门店越多，需求波动被合并得越充分（安全库存按 1/√N 下降），但订单信号也更容易被逐级放大；同时店与店之间的服务差异（极差）会更值得单独盯。',
     },
     {
       key: 'categories', group: '② 网络结构', symbol: 'C', unit: '个', name: '品类数',
-      def: '同时经营的商品品类数量（生鲜/日用/干货/冷链/家清/零食），每个品类有不同的销量倍率与毛利。',
-      where: '进入需求生成、库存分配与产能分配三个环节；也决定「跨品类替代」是否可用。',
+      def: '同时经营的商品品类数量（生鲜 / 日用 / 干货 / 冷链 / 家清 / 零食），每个品类有不同的销量倍率与毛利。',
+      where: '进入需求生成、库存分配与产能分配三个环节；也决定「跨品类替代」是否可用。每个品类在表 N6、表 N4 与满足率矩阵里都单独成行。',
       typical: '商超 4～6 个主力品类。',
       effect: '品类越多，工厂产能被抢占的冲突越明显，品类间服务水平差异越大；替代机制能救回一部分缺口但有换货损失。',
     },
@@ -246,14 +246,14 @@
       svg.push('<text x="' + c.x + '" y="46" class="net-col-sub" text-anchor="middle">' + c.sub + '</text>');
     });
 
-    // 门店方块
+    // 门店方块（按店名标注，不写「门店 1」这种编号）
     const boxH = 30, gap = 12;
     const totalH = shown * boxH + (shown - 1) * gap;
     const topY = (H - 60 - totalH) / 2 + 60;
     for (let i = 0; i < shown; i++) {
       const y = topY + i * (boxH + gap);
       svg.push('<rect x="' + (cols[1].x - 52) + '" y="' + y + '" width="104" height="' + boxH + '" rx="7" class="net-box"/>');
-      svg.push('<text x="' + cols[1].x + '" y="' + (y + 19) + '" class="net-box-txt" text-anchor="middle">门店 ' + (i + 1) + '</text>');
+      svg.push('<text x="' + cols[1].x + '" y="' + (y + 19) + '" class="net-box-txt" text-anchor="middle">' + N.storeName(i) + '</text>');
       // 终端 → 门店
       svg.push('<path d="M ' + (cols[0].x + 42) + ' ' + (y + boxH / 2) + ' C ' + (cols[0].x + 110) + ' ' + (y + boxH / 2) + ', ' + (cols[1].x - 110) + ' ' + (y + boxH / 2) + ', ' + (cols[1].x - 54) + ' ' + (y + boxH / 2) + '" class="net-arrow net-flow"/>');
     }
@@ -421,7 +421,7 @@
     const m = res.metrics;
     const host = $('#net-metrics');
     if (!host) return;
-    const worst = m.storeFillRates.length ? Math.min.apply(null, m.storeFillRates) : 1;
+    const worst = m.worstStore;
     // 牛鞭要看「真正的决策流」：集中模式看 DC 给工厂的订单，分散模式看门店给 DC 的订单
     const bw = (res.mode === 'decentralized') ? m.bullwhipStore : m.bullwhipDC;
     const bwSub = res.mode === 'decentralized'
@@ -434,22 +434,29 @@
       metricCard('总库存', fmtN(m.avgInvTotal) + ' 件', fmtN(m.invDays, 1) + ' 天 · 门店 ' + fmtN(m.avgInvStore) + ' / DC ' + fmtN(m.avgInvDC), 'neutral'),
       metricCard('牛鞭倍数', '×' + bw.toFixed(1), bwSub, bw > 8 ? 'bad' : bw > 3 ? 'warn' : 'good'),
       metricCard('产能利用率', pct(m.capacityUtil, 1), '欠交 ' + fmtN(m.capShortUnits) + ' 件', m.capacityUtil > 0.97 ? 'warn' : 'neutral'),
-      metricCard('门店满足率极差', pct(m.fillSpread, 2), '最差门店 ' + pct(worst, 2), m.fillSpread > 0.02 ? 'warn' : 'good'),
+      metricCard('最差门店', pct(worst.fillRate, 2), worst.name + '（极差 ' + pct(m.fillSpread, 2) + '）', m.fillSpread > 0.02 ? 'warn' : 'good'),
+      metricCard('最差品类', pct(m.worstCat.ownFill, 2), m.worstCat.short + '（最好 ' + m.bestCat.short + ' ' + pct(m.bestCat.ownFill, 1) + '）',
+        m.worstCat.ownFill < 0.98 ? 'bad' : m.worstCat.ownFill < 0.999 ? 'warn' : 'good'),
       metricCard('安全库存合并比', '×' + m.safetyRatio.toFixed(2), '集中 ' + fmtN(m.safetyDCSamePos) + ' vs 分散 ' + fmtN(m.safetyStoreSamePos) + ' 件', 'good'),
-      metricCard('门店 / 品类', m.storeFillRates.length + ' 店 / ' + res.cats.length + ' 类', '平均单店需求 ' + fmtN(m.totalDemand / res.rows.length / res.storeFactors.length) + ' 件/天', 'neutral'),
+      metricCard('门店 / 品类', m.storeMetrics.length + ' 店 / ' + res.cats.length + ' 类', '单店需求 ' + fmtN(m.totalDemand / res.rows.length / m.storeMetrics.length) + ' 件/天', 'neutral'),
     ].join('');
   }
 
   /* ============================ 图表 ============================ */
+  const SERIES_COLORS = ['#2563eb', '#0f766e', '#b45309', '#7c3aed', '#0891b2', '#be123c',
+    '#4d7c0f', '#c2410c', '#4338ca', '#047857', '#a21caf', '#0369a1'];
+
   function buildChartHosts() {
     const host = $('#net-charts');
     if (!host) return;
     const cards = [
       { id: 'net-chart-signal', title: '图 N1 · 终端需求 → DC 订单 → 工厂产出（同一根需求，三条不同的信号）', note: '灰虚线是终端真实需求；橙线是区域仓向工厂下的订单；绿线是工厂实际产出。订单比需求更抖，就是牛鞭效应在区域网络里的样子。' },
       { id: 'net-chart-stock', title: '图 N2 · 库存位置：门店库存 vs 区域仓库存', note: '集中备货把货压在 DC，门店只有一点点；分散备货把货铺在门店。两种模式的总库存接近，但风险分布完全不同。' },
-      { id: 'net-chart-store', title: '图 N3 · 各门店满足率', note: '每个柱子是一家门店的满足率。集中配货按需求比例 rationing，目标是让所有柱子一样高（服务均匀）。' },
+      { id: 'net-chart-store', title: '图 N3 · 各门店满足率（按店名逐家列）', note: '每根柱子是一家门店的满足率（柱子下方是店名）。集中配货按需求比例 rationing，目标是让所有柱子一样高——这就是「服务均匀」。' },
       { id: 'net-chart-cat', title: '图 N4 · 各品类满足率：自身满足 vs 换货救回', note: '柱子 = 卖自己品类的满足率；折线 = 加上跨品类替代后的总满足率。产能吃紧时高毛利低销量的品类会挤占产能，畅销品类反而缺货。' },
       { id: 'net-chart-short', title: '图 N5 · 工厂欠交：产能不足造成的缺口', note: '柱子 = 当天因产能不够而没生产出来的件数。只要它是红的，说明当前瓶颈在产能而不是库存策略。' },
+      { id: 'net-chart-cat-time', title: '图 N6 · 各品类满足率随时间（每个品类一条线）', note: '每个品类单独一条线，不做加总。哪条线先掉下去，就是那个品类先被产能或配送卡住了；线的疏密还能看出这个品类的波动有多大。' },
+      { id: 'net-chart-store-time', title: '图 N7 · 各门店满足率随时间（每家店一条线）', note: '每家店单独一条线。集中备货时这些线几乎叠在一起（服务均匀）；分散备货时线会明显分叉——每家店只看见自己那点需求，估计误差无法互相抵消。' },
     ];
     host.innerHTML = '';
     cards.forEach((c) => {
@@ -480,7 +487,7 @@
       ],
     });
 
-    const storeNames = m.storeFillRates.map((_, i) => '店' + (i + 1));
+    const storeNames = m.storeMetrics.map((s) => s.name);
     L.timeChart($('#net-chart-store'), {
       x: storeNames, height: 240, yLabel: '满足率', xPrefix: '', xSuffix: '',
       series: [
@@ -507,6 +514,26 @@
         { name: '工厂欠交（当天）', data: backlog, color: '#ef4444', type: 'bar', digits: 0 },
       ],
       bands: backlog.some((v) => v > 0) ? [{ from: 0, to: Math.max.apply(null, backlog) * 1.05, color: '#ef4444', opacity: 0.07, label: '产能瓶颈区' }] : [],
+    });
+
+    // 图 N6：每个品类一条线（品类不合并）
+    const catSeries = m.catMetrics.map((c, i) => ({
+      name: c.short, data: m.catFillTime[i] || [], color: SERIES_COLORS[i % SERIES_COLORS.length], width: 2, digits: 3,
+    }));
+    L.timeChart($('#net-chart-cat-time'), {
+      x: x, height: 260, yLabel: '满足率', xPrefix: '第 ', xSuffix: ' 天',
+      series: catSeries,
+      refLines: [{ value: 1, label: '100%', color: '#16a34a' }],
+    });
+
+    // 图 N7：每家店一条线（门店不合并）
+    const storeSeries = m.storeMetrics.map((s, i) => ({
+      name: s.name, data: m.storeFillTime[i] || [], color: SERIES_COLORS[i % SERIES_COLORS.length], width: 1.6, digits: 3,
+    }));
+    L.timeChart($('#net-chart-store-time'), {
+      x: x, height: 260, yLabel: '满足率', xPrefix: '第 ', xSuffix: ' 天',
+      series: storeSeries,
+      refLines: [{ value: 1, label: '100%', color: '#16a34a' }],
     });
   }
 
@@ -613,20 +640,27 @@
         '×' + (c.safetyPooled / Math.max(1, c.safetyDec)).toFixed(2),
       ]));
 
-    // 表 N4：产能分配策略（在 80% 产能压力下比较）
+    // 表 N4：产能分配策略 —— 逐品类列出，不把品类满足率拼成一个总数
     const cap = Math.round(cfg.capacity * 0.8);
     const cc = N.capacityCompare(Object.assign({}, cfg, { capacity: cap }));
+    const capRows = [];
+    cc.forEach((c) => {
+      c.catNames.forEach((name, ci) => {
+        capRows.push([
+          c.label,
+          '<b>' + name + '</b>',
+          { v: pct(c.catFill[ci], 2), tone: fillTone(c.catFill[ci]) },
+          { v: pct(c.catTotalFill[ci], 2), tone: fillTone(c.catTotalFill[ci]) },
+          fmtN(c.catLost[ci]) + ' 件',
+          fmtN(c.catProd[ci]) + ' 件',
+          fmtN(c.catBacklog[ci]) + ' 件',
+        ]);
+      });
+    });
     table('net-t-cap',
-      ['分配策略', '总体满足率', '各品类满足率', '总成本', '缺货惩罚', '产能利用率'],
-      cc.map((c) => [
-        c.label,
-        pct(c.fill),
-        c.catFill.map((v) => pct(v, 0)).join(' / '),
-        money(c.cost),
-        money(c.stockoutCost),
-        pct(c.util, 0),
-      ]),
-      ['压力产能', cap + ' 件/天', '', '', '', '']);
+      ['分配策略', '品类', '自身满足率', '含换货满足率', '缺货件数', '工厂产量', '累计欠交'],
+      capRows,
+      ['压力产能', cap + ' 件/天', '总体满足率', pct(cc[0].fill, 2), '—', '—', '—']);
 
     // 表 N5：韧性
     const rc = N.resilienceCompare(Object.assign({}, cfg, { dcOutage: 5 }));
@@ -641,6 +675,106 @@
       ]));
 
     state.compared = true;
+  }
+
+  /* ============================ 分品类 / 分门店 明细表 ============================ */
+  function buildDetailTables() {
+    const host = $('#net-t-detail');
+    if (!host) return;
+    host.innerHTML = '';
+    const cards = [
+      { id: 'net-t-cat-detail', title: '表 N6 · 分品类明细：每个品类单独一行（不做合并、不做平均）',
+        note: '每个品类有自己的需求结构、满足率、缺货、库存位置、DC 订单与工厂产量。' +
+          '注意「自身满足率」与「含换货满足率」的差别：前者是卖自己卖成了多少，后者是顾客最终有没有拿到货。' },
+      { id: 'net-t-store-detail', title: '表 N7 · 分门店明细：每家店单独一行（按店名，不按编号）',
+        note: '门店规模因子决定了这家店的体量（1.40 是城东旗舰店，0.65 是机场快线店）。' +
+          '门店成本按该店的订货量、配送量与缺货量分摊，不含区域仓的固定订货成本。' },
+      { id: 'net-t-matrix', title: '表 N8 · 门店 × 品类 满足率矩阵：谁在哪个品类上缺货',
+        note: '行是门店、列是品类，单元格是这家店卖这个品类的满足率。' +
+          '对角线附近普遍偏低，说明缺货来自系统性的产能/配送约束；某一列整列偏低，说明是那个品类本身的问题。' },
+    ];
+    cards.forEach((c) => {
+      const card = el('div', 'table-card wide');
+      card.innerHTML = '<h4>' + c.title + '</h4><div id="' + c.id + '"></div><p class="chart-note">' + c.note + '</p>';
+      host.appendChild(card);
+    });
+  }
+
+  function fillTone(v) {
+    if (v >= 0.999) return 'good';
+    if (v >= 0.98) return 'warn';
+    return 'bad';
+  }
+
+  function renderDetailTables(res) {
+    const m = res.metrics;
+
+    // 表 N6：分品类
+    table('net-t-cat-detail',
+      ['品类', '需求件数', '需求占比', '自身满足率', '含换货满足率', '缺货件数', '门店库存', 'DC 库存', '库存天数', 'DC 订单', '工厂产量', '累计欠交', '总成本'],
+      m.catMetrics.map((c) => [
+        '<b>' + c.short + '</b>',
+        fmtN(c.demand),
+        pct(c.demandShare, 1),
+        { v: pct(c.ownFill, 2), tone: fillTone(c.ownFill) },
+        { v: pct(c.totalFill, 2), tone: fillTone(c.totalFill) },
+        fmtN(c.lost) + ' 件',
+        fmtN(c.invStore) + ' 件',
+        fmtN(c.invDC) + ' 件',
+        fmtN(c.invDays, 1) + ' 天',
+        fmtN(c.dcOrder) + ' 件',
+        fmtN(c.prod) + ' 件',
+        fmtN(c.backlog) + ' 件',
+        money(c.totalCost),
+      ]),
+      ['合计', fmtN(m.totalDemand), '100%', pct(m.fillRate, 2), pct(m.fillRate, 2), fmtN(m.lostUnits) + ' 件',
+        fmtN(m.avgInvStore) + ' 件', fmtN(m.avgInvDC) + ' 件', fmtN(m.invDays, 1) + ' 天', '—', '—', fmtN(m.capShortUnits) + ' 件', money(m.totalCost)]);
+
+    // 表 N7：分门店
+    table('net-t-store-detail',
+      ['门店', '规模因子', '需求件数', '需求占比', '满足率', '缺货件数', '换货件数', '门店库存', '库存天数', '下单件数', '收货件数', '总成本'],
+      m.storeMetrics.map((s) => [
+        '<b>' + s.name + '</b>',
+        '×' + s.factor.toFixed(2),
+        fmtN(s.demand) + ' 件',
+        pct(s.demandShare, 1),
+        { v: pct(s.fillRate, 2), tone: fillTone(s.fillRate) },
+        fmtN(s.lost) + ' 件',
+        fmtN(s.sub) + ' 件',
+        fmtN(s.inv) + ' 件',
+        fmtN(s.invDays, 1) + ' 天',
+        fmtN(s.orderUnits) + ' 件',
+        fmtN(s.ship) + ' 件',
+        money(s.totalCost),
+      ]),
+      ['合计 / 均值', '—', fmtN(m.totalDemand) + ' 件', '100%', pct(m.fillRate, 2), fmtN(m.lostUnits) + ' 件',
+        fmtN(m.subUnits) + ' 件', fmtN(m.avgInvStore) + ' 件', fmtN(m.avgInvStore / Math.max(1e-9, m.totalDemand / m.days / m.storeMetrics.length), 1) + ' 天',
+        '—', '—', '—']);
+
+    // 表 N8：门店 × 品类 矩阵
+    const host = document.getElementById('net-t-matrix');
+    if (!host) return;
+    let html = '<table class="lab-table matrix-table"><thead><tr><th>门店 \\ 品类</th>';
+    m.catMetrics.forEach((c) => { html += '<th>' + c.short + '</th>'; });
+    html += '<th>整店满足率</th></tr></thead><tbody>';
+    m.storeMetrics.forEach((s, si) => {
+      const row = m.scMatrix[si];
+      html += '<tr><td class="tl-first">' + s.name + '</td>';
+      row.own.forEach((v, ci) => {
+        const tot = row.total[ci];
+        html += '<td class="matrix-cell mx-' + fillTone(v) + '" title="' + m.catMetrics[ci].short + ' @ ' + s.name +
+          '：自身满足 ' + pct(v, 2) + '，含换货 ' + pct(tot, 2) + '，需求 ' + fmtN(row.demand[ci]) + ' 件，缺货 ' + fmtN(row.lost[ci]) + ' 件">' +
+          pct(v, 1) + '</td>';
+      });
+      html += '<td class="matrix-cell mx-' + fillTone(s.fillRate) + '"><b>' + pct(s.fillRate, 1) + '</b></td></tr>';
+    });
+    html += '<tr><td class="tl-first">整品类满足率</td>';
+    m.catMetrics.forEach((c) => {
+      html += '<td class="matrix-cell mx-' + fillTone(c.ownFill) + '"><b>' + pct(c.ownFill, 1) + '</b></td>';
+    });
+    html += '<td class="matrix-cell mx-' + fillTone(m.fillRate) + '"><b>' + pct(m.fillRate, 1) + '</b></td></tr>';
+    html += '</tbody></table>';
+    host.innerHTML = html;
   }
 
   /* ============================ 参数详解 ============================ */
@@ -687,6 +821,7 @@
     renderNetworkDiagram($('#net-diagram'), cfg);
     renderMetrics(res);
     renderCharts(res);
+    renderDetailTables(res);
     renderModeTable();
     updateControlValues();
   }
@@ -696,6 +831,7 @@
     buildControls();
     buildChartHosts();
     buildTableHosts();
+    buildDetailTables();
     buildParamDocs();
     syncControls();
     renderNet();
@@ -703,13 +839,18 @@
     // 对比实验较重（5 组 × 多模式），第一次进入本标签时再算
     const panel = document.querySelector('[data-panel="network"]');
     if (panel) {
-      const io = new MutationObserver(() => {
-        if (panel.classList.contains('is-active') && !state.compared) {
-          renderComparisons(true);
-          io.disconnect();
-        }
-      });
-      io.observe(panel, { attributes: true, attributeFilter: ['class'] });
+      if (panel.classList.contains('is-active')) {
+        // 首屏就停在 #network：面板已经是激活态，class 不会再变，观察器不会触发
+        setTimeout(() => renderComparisons(true), 0);
+      } else {
+        const io = new MutationObserver(() => {
+          if (panel.classList.contains('is-active') && !state.compared) {
+            renderComparisons(true);
+            io.disconnect();
+          }
+        });
+        io.observe(panel, { attributes: true, attributeFilter: ['class'] });
+      }
     }
 
     // ⓘ 按钮 → 跳到参数详解并高亮
