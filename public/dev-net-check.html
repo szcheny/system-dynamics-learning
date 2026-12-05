@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8" /><title>dev-net-check</title></head>
+<body>
+  <iframe id="f" src="/index.html" style="width:1400px;height:1200px"></iframe>
+  <div id="devout">PENDING</div>
+  <script>
+    var LOG = [];
+    function out() { document.getElementById('devout').textContent = 'RESULT|' + LOG.join('|'); }
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        try {
+          var doc = document.getElementById('f').contentDocument;
+          var win = document.getElementById('f').contentWindow;
+          window.__doc = doc; window.__win = win;
+          function q(sel) { return doc.querySelector(sel); }
+          function qa(sel) { return doc.querySelectorAll(sel); }
+          function txt(sel) { var e = q(sel); return e ? e.textContent.trim() : 'NONE'; }
+
+          q('.tab[data-tab="network"]').click();
+          LOG.push('panel=' + q('.panel.is-active').getAttribute('data-panel'));
+          LOG.push('hash=' + win.location.hash);
+          LOG.push('metric-cards=' + qa('#net-metrics .metric-card').length);
+          LOG.push('chart-hosts=' + qa('#net-charts .chart-host').length);
+          LOG.push('svg=' + qa('#net-charts svg').length);
+          LOG.push('diagram-svg=' + qa('#net-diagram svg').length);
+          LOG.push('doc-cards=' + qa('#net-doc-groups .doc-card').length);
+          LOG.push('ctrls=' + qa('#net-controls input[type=range]').length);
+          LOG.push('info-btns=' + qa('#net-controls .ctrl-info').length);
+          LOG.push('fill0=' + txt('#net-metrics .metric-card:nth-child(1) .metric-value'));
+          LOG.push('bw0=' + txt('#net-metrics .metric-card:nth-child(4) .metric-value'));
+
+          ['decentralized', 'hybrid', 'pooled'].forEach(function (m) {
+            var b = q('#net-controls [data-mode="' + m + '"]');
+            if (b) b.click();
+            LOG.push('mode-' + m + '=' + txt('#net-metrics .metric-card:nth-child(1) .metric-value') +
+              '/' + txt('#net-metrics .metric-card:nth-child(4) .metric-value') +
+              '/' + txt('#net-metrics .metric-card:nth-child(3) .metric-value'));
+          });
+
+          var sl = q('#net-ctl-stores');
+          if (sl) {
+            sl.value = '12';
+            sl.dispatchEvent(new win.Event('input', { bubbles: true }));
+            LOG.push('stores12=' + txt('#net-metrics .metric-card:nth-child(8) .metric-value'));
+          }
+
+          var cap = q('#net-ctl-capacity');
+          if (cap) {
+            cap.value = '800';
+            cap.dispatchEvent(new win.Event('input', { bubbles: true }));
+            LOG.push('cap800=' + txt('#net-metrics .metric-card:nth-child(1) .metric-value') +
+              '/' + txt('#net-metrics .metric-card:nth-child(5) .metric-value'));
+          }
+
+          var pre = qa('#net-controls .ctrl-presets .btn')[0];
+          if (pre) pre.click();
+          LOG.push('afterPreset=' + txt('#net-metrics .metric-card:nth-child(1) .metric-value'));
+
+          var info = q('#net-controls .ctrl-info');
+          if (info) info.click();
+          LOG.push('flash=' + qa('#net-doc-groups .doc-card.doc-flash').length);
+          LOG.push('net-boxes=' + qa('#net-diagram .net-box').length);
+          LOG.push('net-flows=' + qa('#net-diagram .net-flow').length);
+        } catch (e) { LOG.push('ERROR1=' + e.message); }
+        // 第二阶段：等对比实验（MutationObserver 触发后是异步的）跑完再读表
+        setTimeout(function () {
+          try {
+            var doc = window.__doc;
+            function qa(sel) { return doc.querySelectorAll(sel); }
+            LOG.push('tbl-trows=' + qa('#net-tables table tr').length);
+            LOG.push('tbl-modes-rows=' + qa('#net-t-modes tr').length);
+            LOG.push('tbl-scenario-rows=' + qa('#net-t-scenario tr').length);
+            LOG.push('tbl-corr-rows=' + qa('#net-t-corr tr').length);
+            LOG.push('tbl-cap-rows=' + qa('#net-t-cap tr').length);
+            LOG.push('tbl-res-rows=' + qa('#net-t-res tr').length);
+            LOG.push('metric-table-rows=' + qa('#net-t-metrics tr').length);
+            LOG.push('rerun-btn=' + (doc.getElementById('net-rerun') ? 'yes' : 'no'));
+          } catch (e2) { LOG.push('ERROR2=' + e2.message); }
+          out();
+        }, 3000);
+      }, 4000);
+      setTimeout(function () {
+        var d = document.getElementById('devout');
+        if (d.textContent === 'PENDING') d.textContent = 'RESULT|TIMEOUT';
+      }, 14000);
+    });
+  </script>
+</body></html>

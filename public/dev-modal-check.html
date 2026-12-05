@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8" /><title>dev-modal-check</title></head>
+<body>
+  <iframe id="f" src="/index.html" style="width:1200px;height:900px"></iframe>
+  <div id="devout">PENDING</div>
+  <script>
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        var log = [];
+        try {
+          var doc = document.getElementById('f').contentDocument;
+          var cards = doc.querySelectorAll('.case-card');
+          log.push('cards=' + cards.length);
+          var target = null;
+          Array.prototype.forEach.call(cards, function (c) {
+            if (c.textContent.indexOf('商品库存管理') >= 0) target = c;
+          });
+          log.push('found=' + (target ? 'yes' : 'no'));
+          if (target) {
+            target.click();
+            var link = doc.getElementById('cm-lab-link');
+            log.push('labLinkHidden=' + link.hidden);
+            log.push('labLinkText=' + link.textContent.trim());
+            link.click();
+            log.push('modalOpen=' + doc.getElementById('case-modal').className);
+          }
+          // 其他案例不应出现入口
+          var other = null;
+          Array.prototype.forEach.call(cards, function (c) {
+            if (c.textContent.indexOf('生产系统预测') >= 0) other = c;
+          });
+          if (other) {
+            other.click();
+            log.push('otherLabLinkHidden=' + doc.getElementById('cm-lab-link').hidden);
+          }
+        } catch (e) { log.push('ERROR=' + e.message); }
+        document.getElementById('devout').textContent = 'RESULT|' + log.join('|');
+      }, 2500);
+    });
+  </script>
+</body></html>

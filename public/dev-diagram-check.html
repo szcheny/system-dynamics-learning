@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>PENDING</title>
+<link rel="stylesheet" href="assets/css/styles.css" />
+<style>
+  body { margin: 0; padding: 14px; background: #f1f5f9; font-family: system-ui, "Microsoft YaHei", sans-serif; }
+  .case { background: #fff; border-radius: 12px; padding: 10px; margin-bottom: 12px; border: 1px solid #e2e8f0; }
+  .diag-canvas { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 8px; }
+</style>
+</head>
+<body>
+<div id="out"></div>
+<pre id="result">PENDING</pre>
+<script src="assets/js/diagram.js"></script>
+<script>
+(async () => {
+  const out = [];
+  const data = await (await fetch('/api/cases')).json();
+  const cases = data.cases;
+  const host = document.getElementById('out');
+
+  function rectOf(el) {
+    const r = el.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  }
+  function overlap(a, b) {
+    const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+    const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    return ox > 0.5 && oy > 0.5 ? Math.round(Math.min(ox, oy)) : 0;
+  }
+  function inside(parent, child) {
+    return child.x >= parent.x - 1 && child.y >= parent.y - 1 &&
+           child.x + child.w <= parent.x + parent.w + 1 &&
+           child.y + child.h <= parent.y + parent.h + 1;
+  }
+
+  for (const c of cases) {
+    const wrap = document.createElement('div');
+    wrap.className = 'case';
+    wrap.innerHTML = '<div class="diag-canvas" id="sf"></div>' +
+      '<div class="diag-canvas" id="bh"></div>';
+    host.appendChild(wrap);
+
+    const sfHost = document.getElementById('sf');
+    const bhHost = document.getElementById('bh');
+    const sf = SDDiagram.stockFlow(sfHost, c.stocks || [], c.flows || []);
+    const bh = SDDiagram.behavior(bhHost, c.dynamics || []);
+    sf.setStage(((c.dynamics || [])[0] || {}).name || '');
+    bh.setStage(0);
+
+    const svg = sfHost.querySelector('svg');
+    const vb = svg.viewBox.baseVal;
+    const boxes = [...sfHost.querySelectorAll('.sf-box')].map(rectOf);
+    const labels = [...sfHost.querySelectorAll('.sf-label-bg')].map(rectOf);
+    const labelTexts = [...sfHost.querySelectorAll('.sf-label-text')];
+    const nodeTexts = [...sfHost.querySelectorAll('.sf-node-name')];
+
+    let nodeOverlap = 0;
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++)
+        nodeOverlap = Math.max(nodeOverlap, overlap(boxes[i], boxes[j]));
+
+    let labelOnNode = 0;
+    labels.forEach((l) => boxes.forEach((b) => { if (overlap(l, b) > 0) labelOnNode++; }));
+
+    let labelOnLabel = 0;
+    for (let i = 0; i < labels.length; i++)
+      for (let j = i + 1; j < labels.length; j++)
+        labelOnLabel = Math.max(labelOnLabel, overlap(labels[i], labels[j]));
+
+    // 文本是否溢出其矩形（节点文字 vs 本节点框；标签文字 vs 自己的标签框）
+    let textOverflow = 0;
+    const overflowDetail = [];
+    nodeTexts.forEach((t) => {
+      const r = rectOf(t);
+      const p = rectOf(t.parentNode.querySelector('.sf-box'));
+      if (r.x < p.x - 1 || r.x + r.w > p.x + p.w + 1) {
+        textOverflow++;
+        overflowDetail.push('node:' + t.textContent + ' w=' + Math.round(r.w) + ' box=' + Math.round(p.w));
+      }
+    });
+    // 标签文字与标签框按文档顺序一一配对
+    const bgEls = [...sfHost.querySelectorAll('.sf-label-bg')];
+    const txEls = [...sfHost.querySelectorAll('.sf-label-text')];
+    txEls.forEach((t, i) => {
+      if (!bgEls[i]) return;
+      const r = rectOf(t);
+      const p = rectOf(bgEls[i]);
+      if (r.x < p.x - 1 || r.x + r.w > p.x + p.w + 1) {
+        textOverflow++;
+        overflowDetail.push('label:' + t.textContent + ' w=' + Math.round(r.w) + ' box=' + Math.round(p.w));
+      }
+    });
+
+    // 所有图元是否落在 viewBox 内（使用 SVG 用户单位，getBBox）
+    let outOfBounds = 0;
+    [...sfHost.querySelectorAll('.sf-path, .sf-box, .sf-label-bg')].forEach((el) => {
+      const bb = el.getBBox();
+      if (bb.x < vb.x - 2 || bb.y < vb.y - 2 ||
+          bb.x + bb.width > vb.x + vb.width + 2 || bb.y + bb.height > vb.y + vb.height + 2) outOfBounds++;
+    });
+
+    // 动画样式是否生效
+    const trace = sfHost.querySelector('.sf-trace');
+    const cs = trace ? getComputedStyle(trace) : null;
+    const dash = cs ? cs.strokeDasharray : '';
+    const anim = cs ? cs.animationName : '';
+
+    // 行为曲线
+    const bhLine = bhHost.querySelector('.bh-line');
+    const bhArea = bhHost.querySelector('.bh-area');
+    const bhVB = bhHost.querySelector('svg').viewBox.baseVal;
+    let bhInside = false;
+    if (bhLine) {
+      const bb = bhLine.getBBox();
+      bhInside = bb.x >= bhVB.x - 2 && bb.y >= bhVB.y - 2 &&
+        bb.x + bb.width <= bhVB.x + bhVB.width + 2 &&
+        bb.y + bb.height <= bhVB.y + bhVB.height + 2;
+    }
+    const bhNaN = bhLine && /NaN/.test(bhLine.getAttribute('d') || '');
+
+    // 曲线游标必须落在曲线上
+    const cursor = bhHost.querySelector('.bh-cursor-dot');
+    let cursorOnCurve = false;
+    if (cursor && bhLine) {
+      const cx = +cursor.getAttribute('cx'), cy = +cursor.getAttribute('cy');
+      const bb = bhLine.getBBox();
+      cursorOnCurve = cx >= bb.x - 2 && cx <= bb.x + bb.width + 2 &&
+                      cy >= bb.y - 2 && cy <= bb.y + bb.height + 2;
+    }
+
+    // 动态反馈回路
+    const lpWrap = document.createElement('div');
+    lpWrap.innerHTML = '<div class="diag-canvas" id="lpr"></div><div class="diag-canvas" id="lpb"></div>';
+    host.appendChild(lpWrap);
+    const lpr = document.getElementById('lpr');
+    const lpb = document.getElementById('lpb');
+    SDDiagram.loop(lpr, 'R');
+    SDDiagram.loop(lpb, 'B');
+    const lpPaths = lpr.querySelectorAll('.lp-path').length;
+    const lpTraces = lpr.querySelectorAll('.lp-trace').length;
+    const spin = lpr.querySelector('.lp-spin');
+    const spinAnim = spin ? getComputedStyle(spin).animationName : '';
+    const lpVB = lpr.querySelector('svg').viewBox.baseVal;
+    let lpOut = 0;
+    [...lpr.querySelectorAll('.lp-path, .lp-box, .lp-tag rect')].forEach((el) => {
+      const bb = el.getBBox();
+      if (bb.x < lpVB.x - 2 || bb.y < lpVB.y - 2 ||
+          bb.x + bb.width > lpVB.x + lpVB.width + 2 ||
+          bb.y + bb.height > lpVB.y + lpVB.height + 2) lpOut++;
+    });
+    const lpOk = lpPaths === 3 && lpTraces === 3 && spinAnim === 'lpSpin' && lpOut === 0;
+
+    out.push({
+      id: c.id,
+      nodes: boxes.length,
+      expectedNodes: (c.stocks || []).length,
+      labels: labels.length,
+      expectedFlows: (c.flows || []).length,
+      nodeOverlap, labelOnNode, labelOnLabel, textOverflow, outOfBounds,
+      dashArray: dash, animation: anim,
+      behaviorOk: !!bhLine && bhInside && !bhNaN,
+      cursorOnCurve,
+      lpPaths, lpTraces, spinAnim, lpOut, lpOk,
+      overflowDetail: overflowDetail.slice(0, 4),
+    });
+  }
+
+  const bad = out.filter(r =>
+    r.nodeOverlap > 0 || r.labelOnNode > 0 || r.labelOnLabel > 0 ||
+    r.textOverflow > 0 || r.outOfBounds > 0 || !r.behaviorOk || !r.cursorOnCurve ||
+    !r.lpOk ||
+    r.labels !== r.expectedFlows || r.nodes !== r.expectedNodes ||
+    !r.dashArray || r.dashArray === 'none' || r.animation === 'none');
+
+  document.getElementById('result').textContent =
+    'RESULT ' + JSON.stringify({ total: out.length, bad: bad.length, badRows: bad, sample: out.slice(0, 2) });
+  document.title = 'DONE';
+})();
+</script>
+</body>
+</html>

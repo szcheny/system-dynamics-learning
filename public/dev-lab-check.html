@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" /><title>dev-lab-check</title><link rel="stylesheet" href="assets/css/styles.css" /></head>
+<body>
+  <section id="lab" class="section lab-section">
+    <div class="lab-grid">
+      <nav class="lab-toc" id="lab-toc"></nav>
+      <div class="lab-detail">
+        <span class="lab-step-badge" id="lab-step-badge"></span>
+        <h3 id="lab-step-title"></h3>
+        <p class="lab-step-sub" id="lab-step-sub"></p>
+        <div class="lab-step-body" id="lab-step-body"></div>
+        <div class="lab-step-nav"><button type="button" id="lab-prev">←</button><button type="button" id="lab-next">→</button></div>
+      </div>
+    </div>
+    <div class="lab-workbench" id="lab-workbench">
+      <div class="wb-controls" id="lab-controls"></div>
+      <div class="wb-metrics" id="lab-metrics"></div>
+      <div class="wb-charts" id="lab-charts"></div>
+      <div class="wb-tables" id="lab-tables"></div>
+    </div>
+    <div class="lab-workbench chain" id="lab-chain">
+      <div class="wb-controls" id="lab-chain-controls"></div>
+      <div class="wb-metrics" id="lab-chain-metrics"></div>
+      <div class="wb-charts"><div class="chart-card wide"><div class="chart-host" id="lab-chart-chain"></div></div></div>
+      <div class="wb-tables"><div class="table-card wide"><div id="lab-t-chain"></div></div></div>
+    </div>
+  </section>
+  <div id="devout">PENDING</div>
+  <script src="assets/js/inventory.js"></script>
+  <script src="assets/js/lab.js"></script>
+  <script>
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        var log = [];
+        function metric() {
+          var v = document.querySelector('#lab-metrics .metric-value');
+          return v ? v.textContent : 'NONE';
+        }
+        try {
+          log.push('init-cost=' + metric());
+          // 1) 切到每周批量订货
+          var btns = document.querySelectorAll('.ctrl-strategy-btn');
+          btns[2].click();
+          log.push('weekly-cost=' + metric());
+          // 2) 拖动提前期滑块到 30
+          var lt = document.getElementById('lab-ctl-leadTime');
+          lt.value = '30';
+          lt.dispatchEvent(new Event('input'));
+          log.push('lead30-cost=' + metric());
+          // 3) 切回每日
+          btns[0].click();
+          log.push('daily-cost=' + metric());
+          // 4) 跳到第 9 步并套用参数
+          var toc = document.querySelectorAll('.lab-toc-item');
+          toc[8].click();
+          log.push('step9=' + document.getElementById('lab-step-title').textContent);
+          var applyBtn = document.querySelector('#lab-step-body .lab-apply .btn');
+          log.push('applyBtn=' + (applyBtn ? applyBtn.textContent : 'NONE'));
+          applyBtn.click();
+          log.push('after-apply-strategy=' + document.querySelector('.ctrl-strategy-btn.is-active').textContent);
+          log.push('after-apply-cost=' + metric());
+          // 5) 链路滑块
+          var ch = document.getElementById('lab-ch-chainCover');
+          ch.value = '10';
+          ch.dispatchEvent(new Event('input'));
+          var cm = document.querySelector('#lab-chain-metrics .metric-value');
+          log.push('chain-metric=' + (cm ? cm.textContent : 'NONE'));
+          log.push('chart-svg=' + document.querySelectorAll('svg.inv-svg').length);
+          log.push('tables=' + document.querySelectorAll('.lab-table').length);
+        } catch (e) {
+          log.push('ERROR=' + e.message);
+        }
+        document.getElementById('devout').textContent = 'RESULT|' + log.join('|');
+      }, 900);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>系统动力学学习平台 · System Dynamics Learning</title>
+  <meta name="description" content="系统动力学（System Dynamics）培训学习平台：知识体系、经典与最新研究案例库、可交互的新项目数值模拟。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="assets/css/styles.css" />
+</head>
+<body>
+  <!-- ===== 顶栏 + 主标签导航 ===== -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark">⟳</span>
+      <div>
+        <h1>系统动力学学习平台</h1>
+        <p class="subtitle">System Dynamics · 用回路图理解复杂系统</p>
+      </div>
+    </div>
+    <nav class="tabbar" id="tabbar" role="tablist" aria-label="主导航">
+      <button type="button" class="tab is-active" role="tab" data-tab="home" aria-selected="true">
+        <span class="tab-ico">🏠</span><span class="tab-txt">概览</span>
+      </button>
+      <button type="button" class="tab" role="tab" data-tab="knowledge" aria-selected="false">
+        <span class="tab-ico">📖</span><span class="tab-txt">知识与培训</span>
+      </button>
+      <button type="button" class="tab" role="tab" data-tab="cases" aria-selected="false">
+        <span class="tab-ico">💼</span><span class="tab-txt">案例库</span><span class="tab-badge" id="tab-case-count">0</span>
+      </button>
+      <button type="button" class="tab" role="tab" data-tab="lab" aria-selected="false">
+        <span class="tab-ico">🧪</span><span class="tab-txt">新项目模拟</span>
+      </button>
+      <button type="button" class="tab" role="tab" data-tab="network" aria-selected="false">
+        <span class="tab-ico">🗺️</span><span class="tab-txt">区域网络模拟</span>
+      </button>
+      <button type="button" class="tab" role="tab" data-tab="add" aria-selected="false">
+        <span class="tab-ico">➕</span><span class="tab-txt">新增案例</span>
+      </button>
+    </nav>
+  </header>
+
+  <main id="main">
+
+    <!-- ==================== ① 概览 ==================== -->
+    <section class="panel is-active" data-panel="home" role="tabpanel">
+      <div class="hero">
+        <div class="hero-inner">
+          <span class="hero-kicker">培训 · 案例 · 模拟</span>
+          <h2>什么是系统动力学？</h2>
+          <p class="lede">
+            系统动力学是研究「事物如何随时间变化」的一门学科，由 MIT 的
+            <strong>杰伊·福瑞斯特（Jay Forrester）</strong>于 1956 年奠基。它以
+            <em>存量、流量、回路</em>三大构件为核心，帮助我们从动态的角度理解企业、城市、生态中的复杂行为。
+          </p>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" data-goto="knowledge">开始学习 →</button>
+            <button type="button" class="btn btn-ghost" data-goto="cases">浏览案例库</button>
+            <button type="button" class="btn btn-ghost" data-goto="lab">打开模拟器</button>
+          </div>
+          <div class="hero-stats">
+            <div class="stat"><b id="stat-cases">—</b><span>个案例</span></div>
+            <div class="stat"><b id="stat-cats">—</b><span>个分类</span></div>
+            <div class="stat"><b>2</b><span>个案例精读</span></div>
+            <div class="stat"><b>10</b><span>张实时图表</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <h2 class="section-title">🧭 五个入口，各司其职</h2>
+        <p class="muted">平台把「学什么」「看什么」「练什么」「扩什么」「加什么」分开，避免所有内容挤在一页里。</p>
+        <div class="entry-grid">
+          <button type="button" class="entry-card" data-goto="knowledge">
+            <span class="entry-ico">📖</span>
+            <span class="entry-title">知识与培训</span>
+            <span class="entry-desc">核心理念、建模五步法、术语速查、常见误区与三级学习路径 —— 系统地学。</span>
+            <span class="entry-go">进入 →</span>
+          </button>
+          <button type="button" class="entry-card" data-goto="cases">
+            <span class="entry-ico">💼</span>
+            <span class="entry-title">案例库</span>
+            <span class="entry-desc">18 个案例：5 个经典教学案例 + 13 个 2026 年最新研究案例，含结构图示与阶段推演。</span>
+            <span class="entry-go">进入 →</span>
+          </button>
+          <button type="button" class="entry-card" data-goto="lab">
+            <span class="entry-ico">🧪</span>
+            <span class="entry-title">新项目模拟</span>
+            <span class="entry-desc">进销存系统十步拆解 + 可调参数的真实数值实验台，改一个滑块就重算一次。</span>
+            <span class="entry-go">进入 →</span>
+          </button>
+          <button type="button" class="entry-card" data-goto="network">
+            <span class="entry-ico">🗺️</span>
+            <span class="entry-title">区域网络模拟</span>
+            <span class="entry-desc">把单店模型扩成「多品类 × 多门店 × 区域仓 × 工厂」四级网络，集中/分散备货、产能分配与 DC 停摆韧性都能试算。</span>
+            <span class="entry-go">进入 →</span>
+          </button>
+          <button type="button" class="entry-card" data-goto="add">
+            <span class="entry-ico">➕</span>
+            <span class="entry-title">新增案例</span>
+            <span class="entry-desc">通过 <code>POST /api/cases</code> 把自己的项目加进案例库，立即可看、可分享。</span>
+            <span class="entry-go">进入 →</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ② 知识与培训 ==================== -->
+    <section class="panel" data-panel="knowledge" role="tabpanel">
+      <div class="section">
+        <h2 class="section-title">📖 知识与培训</h2>
+        <p class="muted">把系统动力学拆成 5 个学习单元。先读概念，再学方法，最后用案例和模拟器练手。</p>
+
+        <div class="subtabs" id="knowledge-subtabs" role="tablist" aria-label="知识子标签">
+          <button type="button" class="subtab is-active" role="tab" data-sub="concept" aria-selected="true">① 核心概念</button>
+          <button type="button" class="subtab" role="tab" data-sub="method" aria-selected="false">② 建模五步法</button>
+          <button type="button" class="subtab" role="tab" data-sub="glossary" aria-selected="false">③ 术语速查表</button>
+          <button type="button" class="subtab" role="tab" data-sub="pitfall" aria-selected="false">④ 常见误区</button>
+          <button type="button" class="subtab" role="tab" data-sub="path" aria-selected="false">⑤ 学习路径</button>
+        </div>
+
+        <!-- ① 核心概念 -->
+        <div class="subpanel is-active" data-subpanel="concept">
+          <div class="cards">
+            <article class="card">
+              <h3><span class="emoji">🗋</span> 心智模式</h3>
+              <p>我们对世界的深层假设，往往隐蔽而固执。系统动力学要求我们「看见」这些假设，因为它正是导致复杂问题难以解决的根源。</p>
+              <ul>
+                <li>多数困难来自「目标寻求回路」（如需求与库存的差距反馈）</li>
+                <li>少数困难来自系统内部的「结构性冲突」</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3><span class="emoji">📦</span> 存量 · 流量</h3>
+              <p>存量是系统中累积的状态，流量是改变存量的速率。一切动态都源于「存量受流量调节」这一最基本的关系。</p>
+              <ul>
+                <li><strong>存量</strong>：现金、库存、员工、能力等（随时间累积）</li>
+                <li><strong>流量</strong>：采购、生产、招聘、增长（决定存量升降）</li>
+                <li>核心规律：<strong>「你今天看到的状况，是过去几年累积的结果」</strong></li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3><span class="emoji">⭕</span> 因果回路图</h3>
+              <p>系统由变量和它们之间的因果关系构成。识别这些回路，就能把握复杂系统中的动力结构。</p>
+              <ul>
+                <li><strong>增强回路（R）</strong>：作用使偏差越来越大（增长循环）</li>
+                <li><strong>调节回路（B）</strong>：作用使系统趋向平衡（纠偏循环）</li>
+                <li>多数复杂问题 = 多个回路互相影响</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3><span class="emoji">⏱️</span> 四个关键特征</h3>
+              <p>理解复杂行为的四条底层规律：</p>
+              <ol>
+                <li><strong>延迟（Delay）</strong> — 行动与结果之间存在时间差，导致决策错位</li>
+                <li><strong>目标寻求（Seeking）</strong> — 系统总是想消除现状与目标之间的差距</li>
+                <li><strong>结构产生行为</strong> — 相同的目标追求，因结构不同产生相反的结果</li>
+                <li><strong>非线性（Non-linearity）</strong> — 投入与结果往往不成比例，常伴随正反馈放大</li>
+              </ol>
+            </article>
+          </div>
+
+          <div class="caution-box">
+            <h4>🚫 常见的导致失败的模式</h4>
+            <ul>
+              <li><strong>过度反应（Overreaction）</strong> — 反应过度而失去平衡</li>
+              <li><strong>局部优化（Suboptimization）</strong> — 只顾局部利益，损害整体目标</li>
+              <li><strong>直觉决策（Intuition）</strong> — 依赖印象而非数据判断</li>
+              <li><strong>情绪化决策（Emotional）</strong> — 制造恐慌、盲目行动</li>
+              <li><strong>短视（Short-run）</strong> — 只看眼前，缺乏长期思维</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- ② 建模五步法 -->
+        <div class="subpanel" data-subpanel="method">
+          <ol class="method-steps">
+            <li>
+              <h3>1️⃣ 界定问题与边界</h3>
+              <p>写下一句话的<b>决策问题</b>：「谁，在什么节奏上，依据什么信息，做什么决定？」把与该决策无关的变量挡在边界外。</p>
+              <p class="method-ex">例：门店每天依据「现货 + 在途」决定订多少货。供应商内部不进模型，只以「提前期 L 天」出现。</p>
+            </li>
+            <li>
+              <h3>2️⃣ 找存量与流量</h3>
+              <p>凡是「池子里的水位」都是存量（现货库存、在途、退货待处理、累计缺货）；凡是「进出水龙头」都是流量（下单、到货、出库、缺货、退货）。</p>
+              <p class="method-ex">判据：能不能说清「它是被积累出来的，还是被瞬间改变的」。</p>
+            </li>
+            <li>
+              <h3>3️⃣ 画因果回路图</h3>
+              <p>把存量流量连成反馈，标出 <b>R（增强）</b> 与 <b>B（调节）</b>，标出所有<b>延迟</b>（下单→到货、决策→执行）。</p>
+              <p class="method-ex">问一句：R 的增益比 B 的阻尼强吗？强就会持续振荡。</p>
+            </li>
+            <li>
+              <h3>4️⃣ 定决策规则与信息结构</h3>
+              <p>这一层最容易被忽略，但决定行为。写下公式：<code>q = f(现货, 在途, 过去需求, 提前期)</code>。信息不同 → 结构不同 → 行为不同。</p>
+              <p class="method-ex">实验台里「每日 / 移动平均 / 每周批量」三种策略，就是三种信息结构。</p>
+            </li>
+            <li>
+              <h3>5️⃣ 数值化、验证与干预</h3>
+              <p>按天（或按月）离散积分，跑出行为时序；做敏感性分析找出主因；最后才谈「改哪条线」。</p>
+              <p class="method-ex">干预要落在<b>结构</b>上：改延迟、改决策节奏、改信息共享，而不是喊话让人更努力。</p>
+            </li>
+          </ol>
+        </div>
+
+        <!-- ③ 术语速查表 -->
+        <div class="subpanel" data-subpanel="glossary">
+          <div class="table-card wide">
+            <table class="lab-table glossary">
+              <thead><tr><th>术语</th><th>英文</th><th>一句话解释</th><th>在本平台哪里看</th></tr></thead>
+              <tbody>
+                <tr><td class="tl-first">存量</td><td>Stock</td><td>随时间累积的状态（水位）</td><td>案例弹窗「存量」列</td></tr>
+                <tr><td class="tl-first">流量</td><td>Flow</td><td>改变存量的速率（水龙头）</td><td>案例弹窗「流量」列</td></tr>
+                <tr><td class="tl-first">延迟</td><td>Delay</td><td>行动与结果之间的时间差</td><td>精读第 3、4 步</td></tr>
+                <tr><td class="tl-first">增强回路</td><td>R loop</td><td>偏差越滚越大（正反馈）</td><td>案例弹窗「动态反馈回路」</td></tr>
+                <tr><td class="tl-first">调节回路</td><td>B loop</td><td>把系统拉回目标（负反馈）</td><td>案例弹窗「动态反馈回路」</td></tr>
+                <tr><td class="tl-first">库存位置</td><td>Inventory Position</td><td>现货 + 在途，订货决策的真正依据</td><td>实验台 图 B</td></tr>
+                <tr><td class="tl-first">目标水位</td><td>Order-up-to Level</td><td>希望维持的库存水平（含提前期与安全库存）</td><td>实验台 图 A 虚线</td></tr>
+                <tr><td class="tl-first">安全库存</td><td>Safety Stock</td><td>覆盖提前期内需求波动的缓冲，随 √(L+1) 增长</td><td>精读第 5 步</td></tr>
+                <tr><td class="tl-first">牛鞭效应</td><td>Bullwhip Effect</td><td>多级链路中订单波动逐级放大</td><td>链路实验 图 E / 表 4</td></tr>
+                <tr><td class="tl-first">结构陷阱</td><td>Structural Trap</td><td>调整存量治不好、必须改结构的问题</td><td>精读第 9 步</td></tr>
+                <tr><td class="tl-first">心智模式</td><td>Mental Model</td><td>对系统的隐含假设，决定你看到什么</td><td>知识 ① 核心概念</td></tr>
+                <tr><td class="tl-first">过度反应</td><td>Overreaction</td><td>反应幅度超过必要，制造新的偏差</td><td>知识 ① 失败模式</td></tr>
+                <tr><td class="tl-first">定性行为曲线</td><td>Behavior Over Time</td><td>结构导出的行为形态示意（非数值结果）</td><td>案例弹窗「定性行为曲线」</td></tr>
+                <tr><td class="tl-first">敏感性分析</td><td>Sensitivity Analysis</td><td>一维扫描参数，看哪个是主因</td><td>实验台 表 2 / 表 3</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- ④ 常见误区 -->
+        <div class="subpanel" data-subpanel="pitfall">
+          <div class="cards">
+            <article class="card pitfall">
+              <h3><span class="emoji">❌</span> 把「状态」当「流量」</h3>
+              <p>把「库存 500 件」写成流量，就会算出没有意义的公式。<b>判据</b>：它是被积累出来的，还是被瞬间改变的？</p>
+            </article>
+            <article class="card pitfall">
+              <h3><span class="emoji">❌</span> 回路图里漏掉在途与延迟</h3>
+              <p>「下单」与「到货」是两条流量，之间隔着 L 天。只画一条线，模型就变成了「想什么时候要到就什么时候要到」，行为全错。</p>
+            </article>
+            <article class="card pitfall">
+              <h3><span class="emoji">❌</span> 用「人的错」解释「结构的结果」</h3>
+              <p>牛鞭不是仓库主管过度反应，而是「目标倍数 + 信号延迟 + 批量节奏」的结构产物。<b>改结构比改人有效。</b></p>
+            </article>
+            <article class="card pitfall">
+              <h3><span class="emoji">❌</span> 认为「多备货总没错」</h3>
+              <p>库存是「用钱换服务水平」的交易，不是越多越好。目标水位抬高一格，持有成本就线性上升，而服务水平的边际收益递减。</p>
+            </article>
+            <article class="card pitfall">
+              <h3><span class="emoji">❌</span> 只看单点，不看成对</h3>
+              <p>「多订货 ↔ 少缺货」永远成立，于是争论没有终点。<b>SD 的做法是把多目标写进同一个成本函数或同一张表。</b></p>
+            </article>
+            <article class="card pitfall">
+              <h3><span class="emoji">❌</span> 参数拍脑袋、结构照抄</h3>
+              <p>真实结构 + 虚构参数，得出的结论不可信。要么用真实数据校准（案例弹窗里有「数据与校准说明」），要么明确说明这是教学模型。</p>
+            </article>
+          </div>
+        </div>
+
+        <!-- ⑤ 学习路径 -->
+        <div class="subpanel" data-subpanel="path">
+          <div class="path-list">
+            <div class="path-item">
+              <div class="path-stage">阶段一 · 入门</div>
+              <h3>看懂存量、流量与回路</h3>
+              <ul>
+                <li>读完「① 核心概念」，能画出一个库存系统的 R/B 回路</li>
+                <li>打开任一经典案例，看懂弹窗里的存量/流量表</li>
+              </ul>
+              <button type="button" class="btn btn-ghost btn-mini" data-goto="cases">去看经典案例 →</button>
+            </div>
+            <div class="path-item">
+              <div class="path-stage">阶段二 · 建模</div>
+              <h3>按五步法搭出第一个模型</h3>
+              <ul>
+                <li>用「② 建模五步法」把一个真实业务问题写成递推式</li>
+                <li>在「术语速查表」里核对每一个变量是否定义清楚</li>
+              </ul>
+              <button type="button" class="btn btn-ghost btn-mini" data-goto="lab">打开模拟器练手 →</button>
+            </div>
+            <div class="path-item">
+              <div class="path-stage">阶段三 · 诊断与干预</div>
+              <h3>从曲线读出结构，再做情景</h3>
+              <ul>
+                <li>用实验台的敏感性表找出主因参数</li>
+                <li>看链路实验理解牛鞭：哪些干预落在结构上</li>
+              </ul>
+              <button type="button" class="btn btn-ghost btn-mini" data-goto="cases">看最新研究案例 →</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ③ 案例库 ==================== -->
+    <section class="panel" data-panel="cases" role="tabpanel">
+      <div class="section">
+        <h2 class="section-title">💼 案例库 <span id="case-count"></span></h2>
+        <p class="muted">
+          案例由接口 <code>GET /api/cases</code> 动态加载：<b>5 个经典教学案例</b> + <b>13 个 2026 年最新研究案例</b>。
+          点击卡片可展开完整系统结构、结构图示与阶段推演。
+        </p>
+
+        <div class="filters" id="case-filters"></div>
+        <div id="cases-grid" class="case-grid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== ④ 新项目模拟 ==================== -->
+    <section class="panel" data-panel="lab" role="tabpanel">
+      <div class="section lab-section">
+        <h2 class="section-title">🧪 新项目模拟：商品库存管理 · 进销存系统</h2>
+        <p class="muted">
+          这是平台里第一个可运行的新项目模型：<b>十步拆解</b> + <b>真实数值实验台</b>。所有曲线与指标都是当场算出来的
+          （离散时间、按天积分、种子化随机数，结果可复现），不是示意图或动画。
+        </p>
+
+        <div class="lab-how">
+          <div class="how-card"><b>① 建模</b><span>先读十步拆解，把业务语言翻译成存量、流量与递推式</span></div>
+          <div class="how-card"><b>② 试算</b><span>在实验台调参数，改一个滑块就重新推演 90 天</span></div>
+          <div class="how-card"><b>③ 诊断</b><span>看敏感性表与链路实验，找出真正的结构性主因</span></div>
+        </div>
+
+        <div class="lab-grid">
+          <nav class="lab-toc" id="lab-toc" aria-label="十步拆解导航"></nav>
+          <div class="lab-detail">
+            <div class="lab-detail-head">
+              <span class="lab-step-badge" id="lab-step-badge">第 1 步</span>
+              <h3 id="lab-step-title">…</h3>
+              <p class="lab-step-sub" id="lab-step-sub"></p>
+            </div>
+            <div class="lab-step-body" id="lab-step-body"></div>
+            <div class="lab-step-nav">
+              <button type="button" class="btn btn-ghost" id="lab-prev">← 上一步</button>
+              <button type="button" class="btn btn-primary" id="lab-next">下一步 →</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="lab-workbench" id="lab-workbench">
+          <h3 class="wb-title">🧪 实验台：亲手推演一次</h3>
+          <p class="muted wb-lead">
+            改动任意一个滑块 → 重新推演 90 天 → 指标、曲线、敏感性表同步刷新。所有推演使用同一随机种子（20260904），
+            所以不同参数之间的差异来自结构，而不是随机噪声。
+            每个滑块右边的 <b>ⓘ</b> 按钮可直达该参数的概念详解。
+          </p>
+
+          <div class="wb-controls" id="lab-controls"></div>
+          <div class="wb-metrics" id="lab-metrics"></div>
+          <div class="wb-charts" id="lab-charts"></div>
+          <div class="wb-tables" id="lab-tables"></div>
+        </div>
+
+        <div class="lab-workbench doc" id="lab-param-doc">
+          <h3 class="wb-title">📘 参数概念详解：每一个参数到底是什么</h3>
+          <p class="muted wb-lead">
+            实验台上的每一个滑块都不是「神秘数字」，而是系统动力学里的一个具名概念。下面逐个解释：
+            <b>它是什么</b>、<b>在模型公式的哪个位置</b>、<b>现实中该取多少</b>、<b>调大调小分别会发生什么</b>。
+          </p>
+          <div class="doc-groups" id="lab-doc-groups"></div>
+          <div class="table-card wide" id="lab-doc-metrics">
+            <h4>📏 输出指标的含义（这些数字怎么读）</h4>
+            <div id="lab-t-metrics"></div>
+          </div>
+        </div>
+
+        <div class="lab-workbench chain" id="lab-chain">
+          <h3 class="wb-title">🔗 链路实验：牛鞭效应（客户 → 门店 → 区域仓 → 工厂）</h3>
+          <p class="muted wb-lead">
+            三级真实仿真：每一级只能看到下游传来的订单信号，延迟逐级累加。统计只用后 80% 的数据（去掉启动暂态）。
+          </p>
+          <div class="wb-controls" id="lab-chain-controls"></div>
+          <div class="wb-metrics" id="lab-chain-metrics"></div>
+          <div class="wb-charts">
+            <div class="chart-card wide">
+              <h4>图 E · 四级订单信号对比（同一个终端需求，逐级失真）</h4>
+              <div class="chart-host" id="lab-chart-chain"></div>
+              <p class="chart-note">终端需求（灰虚线）→ 门店订单（蓝）→ 区域仓订单（橙）→ 工厂产出（绿）。颜色越往后越「抖」，就是牛鞭。</p>
+            </div>
+          </div>
+          <div class="wb-tables">
+            <div class="table-card wide">
+              <h4>表 4 · 逐级放大（标准差口径，×为相对上一级）</h4>
+              <div id="lab-t-chain"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ⑤ 区域网络模拟 ==================== -->
+    <section class="panel" data-panel="network" role="tabpanel">
+      <div class="section net-section">
+        <h2 class="section-title">🗺️ 案例精读 ②：区域多店 · 多品类网络 <span class="subhead">Multi-store · Multi-category network</span></h2>
+        <p class="muted">
+          案例精读 ① 里的进销存是「一个门店、一个品类」的最小模型。这一节把它按真实零售网络放大：
+          <strong>终端顾客 → 门店（多店）→ 区域仓 DC → 工厂</strong>，多个品类共享同一条供应链，
+          每一个决策环节（放在哪备货、订多少、产能分给谁）都能单独调。
+        </p>
+
+        <div class="lab-how">
+          <div class="how-card">
+            <h4>① 这套网络在解决什么问题</h4>
+            <p>区域里十几家店、四个品类，谁该多备货？库存放 DC 还是放门店？工厂产能不够时先保谁？单店模型回答不了，因为这些问题的答案取决于「网络里其他环节在做什么」。</p>
+          </div>
+          <div class="how-card">
+            <h4>② 三种备货结构的取舍</h4>
+            <p><b>集中备货</b>把库存合并在 DC，安全库存按 √N 下降，但 DC 一停全网一起断；<b>分散备货</b>把货铺在门店，单店故障不连坐，却要每店各留一份安全库存；<b>混合</b>是两者折中。</p>
+          </div>
+          <div class="how-card">
+            <h4>③ 怎么读这些数字</h4>
+            <p>所有数字都由 <code>public/assets/js/network.js</code> 真实仿真得出（随机种子固定，同参数可复现）。表格里的对照组用同一颗种子，保证可比。</p>
+          </div>
+        </div>
+
+        <div class="card net-diagram-card">
+          <h4>网络结构图：存量在哪、流量走哪、延迟多长</h4>
+          <div class="chart-host" id="net-diagram"></div>
+          <p class="chart-note">竖着看是需求从下往上流动；横着看是决策从上游传到下游。改变参数时这张图会同步更新（门店数、配送延迟、供货提前期、产能）。</p>
+        </div>
+
+        <div class="lab-workbench">
+          <h3 class="wb-title">🧪 网络实验台 <span class="muted-hint">改动参数即重新仿真</span></h3>
+
+          <div class="wb-controls" id="net-controls"></div>
+
+          <h4 class="wb-sub">📊 关键指标</h4>
+          <div class="wb-metrics" id="net-metrics"></div>
+
+          <h4 class="wb-sub">📈 动态图表</h4>
+          <div class="wb-charts" id="net-charts"></div>
+
+          <h4 class="wb-sub">🧾 对比实验（同一颗随机种子，可横向比较）</h4>
+          <div class="wb-tables" id="net-tables"></div>
+
+          <div class="card net-reading">
+            <h4>🔍 怎么读这五张表（默认参数实测，种子 20260904）</h4>
+            <ul class="net-reading-list">
+              <li>
+                <b>牛鞭要看「决策流」，而且要指明是哪一段。</b>
+                集中备货下 DC→工厂的订单流是需求的 <b>×13.3</b>；分散备货下门店→DC 的订单流是 <b>×5.8</b>，
+                而 DC→工厂只有 ×6.7（DC 只是履约，不做决策）。
+                <b>同一份需求，放大发生在哪一段取决于决策点放在哪</b> —— 这是系统动力学最容易被忽略的口径问题。
+              </li>
+              <li>
+                <b>合并（√N）只省安全库存，不省周期库存。</b>
+                同一服务位置比较：集中备货 125 件 vs 分散备货 300 件，比值 0.42 ≈ 1/√6。
+                但总库存反而是集中 13416 件 > 分散 11362 件 —— 因为集中备货把更多货压在 DC 上。
+              </li>
+              <li>
+                <b>需求越同步，合并越不划算。</b>
+                需求相关性 ρ 从 0 升到 1，集中备货要背的安全库存从 125 件涨到 298 件：
+                各店需求不同步时，合并能互相抵消波动；完全同步时，合并只剩「集中」的风险，没有「合并」的好处。
+              </li>
+              <li>
+                <b>产能吃紧时，「先保谁」是一个价值判断。</b>
+                产能压到 80%：按毛利优先分配，生鲜（高毛利低销量）挤走畅销低毛利品类的产能，
+                品类满足率被拉开到 54% vs 96%；换货能救回一部分，但每件都有换货损失。
+              </li>
+              <li>
+                <b>集中与分散各有各的失守方式。</b>
+                DC 停摆 5 天：集中备货停摆期满足率掉到 95.7%（风险集中，全网一起断）；
+                分散备货当场扛住（满足率不塌），但积压的订单一放出来就是一次二次冲击。
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="lab-workbench doc" id="net-param-doc">
+          <h3 class="wb-title">📘 网络参数概念详解 <span class="muted-hint">每个滑块右边的 ⓘ 可直达这里</span></h3>
+          <p class="muted">每个参数都写清四件事：它是什么、在模型里的哪个位置、经验取值是多少、调它会怎样。</p>
+          <div class="doc-groups" id="net-doc-groups"></div>
+          <div class="table-card wide">
+            <h4>📏 输出指标的含义</h4>
+            <div id="net-t-metrics"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ⑥ 新增案例 ==================== -->
+    <section class="panel" data-panel="add" role="tabpanel">
+      <div class="section add-section">
+        <h2 class="section-title">➕ 新增案例 <span class="subhead">Add a case study</span></h2>
+        <p class="muted">填写新案例并提交，即可通过接口 <code>POST /api/cases</code> 添加到本库并实时展示。</p>
+
+        <form id="case-form" class="case-form">
+          <div class="row">
+            <label>标题 / Title <span class="req">*</span></label>
+            <input type="text" id="f-title" placeholder="例如：供应链需求预测" autocomplete="off" required />
+          </div>
+
+          <div class="row">
+            <label>ID <span class="req">*</span> <span class="muted-hint">（自动生成，可留空）</span></label>
+            <input type="text" id="f-id" placeholder="例如：supply-demand" autocomplete="off" />
+          </div>
+
+          <div class="row">
+            <label>分类 / Category</label>
+            <select id="f-category">
+              <option value="运营 / Operations">运营 Operations</option>
+              <option value="制造 / Manufacturing">制造 Manufacturing</option>
+              <option value="战略 / Strategy">战略 Strategy</option>
+              <option value="服务 / Service">服务 Service</option>
+              <option value="公共服务 / Public Service">公共服务 Public Service</option>
+              <option value="其他 / Others">其他 Others</option>
+            </select>
+          </div>
+
+          <div class="row">
+            <label>一句话简介 / Short</label>
+            <input type="text" id="f-short" placeholder="30 秒可读的一句话概括" autocomplete="off" />
+          </div>
+
+          <div class="row">
+            <label>详细描述 / Detail</label>
+            <textarea id="f-detail" rows="4" placeholder="问题背景、数据规模、涉及的存量与流量…"></textarea>
+          </div>
+
+          <div class="row">
+            <label>关键要点 / Key Points <span class="req">*</span></label>
+            <ul class="tag-input" id="f-points">
+              <li data-id="__first__">输入后按回车添加 <span class="tag-del">×</span></li>
+            </ul>
+          </div>
+
+          <div class="row">
+            <label>动态推演 / Dynamics <span class="req">*</span></label>
+            <ul class="tag-input" id="f-dynamics">
+              <li data-id="__firstdyn__">阶段1 名称 <span class="tag-del">×</span><input type="text" class="tl-input" placeholder="阶段1 标题" /></li>
+            </ul>
+          </div>
+
+          <div class="row">
+            <label>图示描述 / Diagram <span class="req">*</span></label>
+            <ul class="tag-input" id="f-diagram">
+              <li data-id="__firstdiag__"><input type="text" class="tl-input" placeholder="该阶段的动态现象描述" /><span class="tag-del">×</span></li>
+            </ul>
+          </div>
+
+          <div class="form-actions">
+            <button type="reset" class="btn btn-ghost">重置</button>
+            <div class="submit-row">
+              <button type="submit" id="submit-case" class="btn btn-primary">提交案例</button>
+              <span class="submit-hint" id="submit-hint"></span>
+            </div>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>系统动力学学习平台 · 用回路图理解复杂系统</p>
+    <p class="small">基于 Node.js 服务端静态 + JSON API 构建 · 案例可通过接口动态增删 · 零第三方依赖</p>
+  </footer>
+
+  <!-- ===== 案例弹窗（全局） ===== -->
+  <div id="case-modal" class="modal" data-bg><div class="modal-box">
+    <button class="modal-close" id="modal-close" aria-label="关闭">✕</button>
+
+    <div class="case-header">
+      <span class="case-emoji" id="cm-emoji">📌</span>
+      <div>
+        <h3 class="case-title" id="cm-title"></h3>
+        <div class="case-meta">
+          <span class="badge" id="cm-category">未分类</span>
+          <span class="badge subtle" id="cm-count">0 阶段</span>
+        </div>
+      </div>
+    </div>
+
+    <p class="case-detail" id="cm-detail"></p>
+
+    <a class="case-lab-link" id="cm-lab-link" href="#lab" hidden>🧪 进入「进销存系统」精读实验台 →</a>
+
+    <div class="case-source" id="cm-source" hidden>
+      <span class="src-label">来源</span>
+      <span class="src-text" id="cm-source-text"></span>
+      <a class="src-link" id="cm-source-link" href="#" target="_blank" rel="noopener">原文链接 ↗</a>
+    </div>
+
+    <section class="detail-block" id="cm-background-block" hidden>
+      <h4 class="detail-title">研究背景与问题 <span class="subhead">Research Context</span></h4>
+      <p class="detail-text" id="cm-background"></p>
+    </section>
+
+    <section class="detail-block" id="cm-model-block" hidden>
+      <h4 class="detail-title">模型结构：存量与流量 <span class="subhead">Stocks &amp; Flows</span></h4>
+      <div class="model-grid">
+        <div class="model-col">
+          <h5><span class="pill stock">存量</span> Stocks</h5>
+          <ul class="model-list" id="cm-stocks"></ul>
+        </div>
+        <div class="model-col">
+          <h5><span class="pill flow">流量</span> Flows</h5>
+          <ul class="model-list" id="cm-flows"></ul>
+        </div>
+      </div>
+      <p class="detail-note" id="cm-datanote" hidden></p>
+    </section>
+
+    <section class="detail-block" id="cm-scenario-block" hidden>
+      <h4 class="detail-title">情景与结果 <span class="subhead">Scenarios &amp; Results</span></h4>
+      <ul class="scenario-list" id="cm-scenarios"></ul>
+    </section>
+
+    <section class="detail-block diag-block" id="cm-diagram-block" hidden>
+      <h4 class="detail-title">
+        结构图示 <span class="subhead">Stock–Flow Diagram</span>
+        <span class="diag-tools">
+          <button type="button" class="btn btn-mini" id="cm-play">▶ 播放结构演化</button>
+          <button type="button" class="btn btn-mini ghost" id="cm-play-reset">↺ 重置</button>
+          <button type="button" class="btn btn-mini ghost" id="cm-svg-dl">⭳ 下载 SVG</button>
+        </span>
+      </h4>
+
+      <div class="diag-stage">
+        <div class="diag-canvas" id="cm-sf"></div>
+        <aside class="diag-side">
+          <div class="diag-legend">
+            <span><i class="lg-node"></i>存量（累积的状态）</span>
+            <span><i class="lg-flow"></i>流量（改变存量的速率）</span>
+            <span><i class="lg-hot"></i>当前阶段相关</span>
+          </div>
+          <div class="diag-current">
+            <span class="phase-tag">当前阶段</span>
+            <p class="diag-current-text" id="cm-diag-stage">—</p>
+          </div>
+        </aside>
+      </div>
+
+      <div class="diag-sub">
+        <h5>定性行为曲线 <span class="subhead">Qualitative Behaviour over Time</span></h5>
+        <div class="diag-canvas" id="cm-bh"></div>
+        <p class="diag-note">曲线依据案例的阶段推演绘制，用于表达「结构 → 行为」的定性形态（S 形增长 / 振荡 / 崩塌 / 阶梯延迟），非数值仿真结果。</p>
+      </div>
+
+      <div class="diag-sub">
+        <h5>动态反馈回路 <span class="subhead">Dynamic Feedback Loop</span></h5>
+        <div class="diag-loop-row">
+          <div class="diag-loop" id="cm-loop-r"></div>
+          <div class="diag-loop" id="cm-loop-b"></div>
+        </div>
+        <p class="diag-note">左：增强回路 R（作用使偏差越来越大，如信任—获客的正反馈）；右：调节回路 B（作用使系统趋向平衡，如产能—需求的纠偏）。箭头上的流动虚线表示回路持续在运转。</p>
+      </div>
+    </section>
+
+    <div class="study-layout">
+      <div class="study-dynamics">
+        <h4>动态推演 <span class="subhead">Dynamics</span></h4>
+        <ol class="timeline">
+          <li class="tl-step" data-for="0"><b>阶段</b> <span class="tl-name"></span></li>
+        </ol>
+        <div class="phase-box" id="cm-phase-box" hidden>
+          <span class="phase-tag">本阶段</span>
+          <p class="phase-text" id="cm-diagram"></p>
+        </div>
+      </div>
+
+      <div class="study-learning">
+        <h4>关键要点 <span class="subhead">Key Takeaways</span></h4>
+        <ul class="points" id="cm-points"></ul>
+      </div>
+    </div>
+
+    <section class="detail-block lesson-block" id="cm-lesson-block" hidden>
+      <h4 class="detail-title">学习要点 <span class="subhead">Lesson</span></h4>
+      <p class="detail-text" id="cm-lesson"></p>
+    </section>
+  </div></div>
+
+  <script src="assets/js/diagram.js"></script>
+  <script src="assets/js/inventory.js"></script>
+  <script src="assets/js/network.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script src="assets/js/ui.js"></script>
+  <script src="assets/js/lab.js"></script>
+  <script src="assets/js/netlab.js"></script>
+</body>
+</html>

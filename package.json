@@ -1,0 +1,14 @@
+{
+  "name": "system-dynamics-learning",
+  "version": "1.0.0",
+  "description": "System Dynamics learning webpage with a case-studies section and an API to add cases.",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=16"
+  },
+  "license": "MIT",
+  "dependencies": {}
+}

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8" /><title>dev-param-check</title></head>
+<body>
+  <iframe id="f" src="/index.html" style="width:1280px;height:1400px"></iframe>
+  <div id="devout">PENDING</div>
+  <script>
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        var log = [];
+        try {
+          var doc = document.getElementById('f').contentDocument;
+          var win = document.getElementById('f').contentWindow;
+          doc.querySelector('.tab[data-tab="lab"]').click();
+          log.push('panel=' + (doc.querySelector('.panel.is-active') || {}).getAttribute && doc.querySelector('.panel.is-active').getAttribute('data-panel'));
+          log.push('doc-cards=' + doc.querySelectorAll('.doc-card').length);
+          log.push('doc-groups=' + doc.querySelectorAll('.doc-group').length);
+          log.push('info-btns=' + doc.querySelectorAll('.ctrl-info').length);
+          log.push('metric-rows=' + doc.querySelectorAll('#lab-t-metrics tbody tr').length);
+          // 点击 ⓘ（提前期）应给对应卡片加 doc-flash
+          var btns = doc.querySelectorAll('.ctrl-info[data-doc-key="leadTime"]');
+          log.push('leadTime-btns=' + btns.length);
+          if (btns.length) {
+            btns[0].click();
+            var card = doc.querySelector('.doc-card[data-key="leadTime"]');
+            log.push('flash=' + (card ? card.className : 'none'));
+            log.push('hash=' + win.location.hash);
+          }
+          // 策略详解按钮
+          var sbtn = doc.querySelector('.ctrl-info[data-doc-key="strategy"]');
+          log.push('strategy-btn=' + !!sbtn);
+          // 文档卡片内容抽样
+          var c2 = doc.querySelector('.doc-card[data-key="moq"]');
+          log.push('moq-def-len=' + (c2 ? c2.textContent.length : 0));
+          var c3 = doc.querySelector('.doc-card[data-key="safetyZ"]');
+          log.push('safetyZ-has-sqrt=' + (c3 ? (c3.textContent.indexOf('√') >= 0) : false));
+        } catch (e) { log.push('ERROR=' + e.message); }
+        document.getElementById('devout').textContent = 'RESULT|' + log.join('|');
+      }, 3500);
+      setTimeout(function () {
+        var d = document.getElementById('devout');
+        if (d.textContent === 'PENDING') d.textContent = 'RESULT|TIMEOUT';
+      }, 15000);
+    });
+  </script>
+</body></html>

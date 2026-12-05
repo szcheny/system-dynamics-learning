@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8" /><title>dev-ui-check</title></head>
+<body>
+  <iframe id="f" src="/index.html" style="width:1280px;height:1000px"></iframe>
+  <div id="devout">PENDING</div>
+  <script>
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        var log = [];
+        try {
+          var doc = document.getElementById('f').contentDocument;
+          var win = document.getElementById('f').contentWindow;
+          function active() {
+            var p = doc.querySelector('.panel.is-active');
+            return p ? p.getAttribute('data-panel') : 'none';
+          }
+          var tabs = doc.querySelectorAll('.tab[data-tab]');
+          log.push('tabs=' + tabs.length);
+          log.push('panels=' + doc.querySelectorAll('[data-panel]').length);
+          log.push('init=' + active());
+          // 逐个切换
+          var names = [];
+          for (var i = 0; i < tabs.length; i++) names.push(tabs[i].getAttribute('data-tab'));
+          names.forEach(function (n) {
+            for (var j = 0; j < tabs.length; j++) {
+              if (tabs[j].getAttribute('data-tab') === n) { tabs[j].click(); break; }
+            }
+            log.push(n + '=' + active() + '/hash=' + (win.location.hash || ''));
+          });
+          // 概览统计
+          log.push('stat-cases=' + (doc.getElementById('stat-cases') || {}).textContent);
+          log.push('stat-cats=' + (doc.getElementById('stat-cats') || {}).textContent);
+          log.push('tab-badge=' + (doc.getElementById('tab-case-count') || {}).textContent);
+          // 知识子标签
+          var subs = doc.querySelectorAll('.subtab[data-sub]');
+          log.push('subtabs=' + subs.length);
+          for (var k = 0; k < subs.length; k++) {
+            subs[k].click();
+            var sp = doc.querySelector('.subpanel.is-active');
+            log.push('sub-' + subs[k].getAttribute('data-sub') + '=' + (sp ? sp.getAttribute('data-subpanel') : 'none'));
+          }
+          // 入口卡片跳转
+          var entry = doc.querySelector('[data-goto="lab"]');
+          entry.click();
+          log.push('entry-goto-lab=' + active());
+          // 案例库卡片存在
+          log.push('case-cards=' + doc.querySelectorAll('.case-card').length);
+          log.push('filters=' + doc.querySelectorAll('#case-filters .chip').length);
+          // 案例库里的卡片点开弹窗
+          doc.querySelector('.tab[data-tab="cases"]').click();
+          doc.querySelector('.case-card').click();
+          log.push('modal=' + doc.getElementById('case-modal').className);
+        } catch (e) { log.push('ERROR=' + e.message); }
+        document.getElementById('devout').textContent = 'RESULT|' + log.join('|');
+      }, 3000);
+      setTimeout(function () {
+        var d = document.getElementById('devout');
+        if (d.textContent === 'PENDING') d.textContent = 'RESULT|TIMEOUT';
+      }, 12000);
+    });
+  </script>
+</body></html>

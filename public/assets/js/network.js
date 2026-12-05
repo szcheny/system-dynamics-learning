@@ -1,0 +1,809 @@
+/**
+ * network.js —— 案例精读 ②：区域多店 · 多品类供应链网络
+ *
+ * 结构（三级网络 + 跨品类耦合 + 跨店调剂）：
+ *
+ *   终端客户 → 门店(多店 × 多品类) → 区域仓 DC(按品类合并库存) → 工厂(跨品类共享产能)
+ *                              ↑ 配送延迟 dcLead      ↑ 供货提前期 factoryLead
+ *
+ * 三种模式（库存位置 + 信息结构不同）：
+ *   pooled        区域集中备货：库存集中在 DC；DC 掌握终端需求汇总信号，按需求量比例向各店配货；
+ *                DC 缺货时按需求量比例 rationing；DC 停摆 = 全网断货（单点故障）
+ *   decentralized 门店分散备货：每店按自己观察到的需求自行决策、自持安全库存；DC 只当供应商；
+ *                DC 停摆只影响配送在途，各店靠自己的库存硬扛
+ *   hybrid        DC 集中补货 + 门店保留少量前置库存
+ *
+ * 关键机制（都能在本页用真实数值验证）：
+ *   · 集中 vs 分散：安全库存由 N 份降到 1 份（合并方差的 √N 效应）；但需求相关性越高，合并收益越小
+ *   · 多品类：跨品类替代（换货）能救一部分缺货，代价是换货损失与库存结构错配
+ *   · 产能争抢：工厂产能被所有品类共享，分配策略决定谁被饿死
+ *   · 三级牛鞭：工厂只看到 DC 的订单，看不到终端需求
+ *
+ * 纯计算模块，无 DOM 依赖，可在 node 中直接 require 做数值断言。
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.NetworkLab = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  /* ------------------------------ 工具 ------------------------------ */
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function gauss(rnd) {
+    let u = 0, v = 0;
+    while (u === 0) u = rnd();
+    while (v === 0) v = rnd();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+  function mean(a) { return a && a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0; }
+  function sd(a) {
+    if (!a || a.length < 2) return 0;
+    const m = mean(a);
+    return Math.sqrt(a.reduce((s, x) => s + (x - m) * (x - m), 0) / (a.length - 1));
+  }
+  function variance(a) { const s = sd(a); return s * s; }
+  function fmt(v, d) {
+    if (v === undefined || v === null || isNaN(v)) return '—';
+    const n = Number(v);
+    if (Math.abs(n) >= 10000) return (n / 10000).toFixed(d === undefined ? 2 : d) + ' 万';
+    return n.toFixed(d === undefined ? 1 : d);
+  }
+  function money(v) {
+    if (v === undefined || v === null || isNaN(v)) return '—';
+    const n = Math.round(Number(v));
+    if (Math.abs(n) >= 10000) return (n / 10000).toFixed(2) + ' 万元';
+    return n.toLocaleString('zh-CN') + ' 元';
+  }
+  function quantile(a, q) {
+    if (!a || !a.length) return 0;
+    const s = a.slice().sort((x, y) => x - y);
+    const p = (s.length - 1) * q;
+    const lo = Math.floor(p), hi = Math.ceil(p);
+    return s[lo] + (s[hi] - s[lo]) * (p - lo);
+  }
+  function pendingOf(arr, t) {
+    let p = 0;
+    for (const k in arr) { if (+k > t) p += arr[k]; }
+    return p;
+  }
+
+  /* 产能分配：按权重做「注水式」分配，未被吸收的产能再回填给还有欠单的品类
+   * 权重：margin → 毛利^3（高毛利优先，但不会把低毛利品类彻底饿死形成正反馈螺旋）
+   *       equal → 每品类等额（超出自身需求的份额回填）
+   *       proportional → 与需求同比例 */
+  function allocateCapacity(reqC, policy, cap, cats) {
+    const C = reqC.length;
+    const alloc = new Array(C).fill(0);
+    const rem = reqC.slice();
+    let left = cap;
+    for (let round = 0; round < 12 && left > 1e-9; round++) {
+      let tot = 0;
+      for (let c = 0; c < C; c++) {
+        if (rem[c] <= 0) continue;
+        let w = 1;
+        if (policy === 'margin') w = Math.pow(cats[c].margin, 3);
+        else if (policy === 'equal') w = 1;
+        tot += rem[c] * w;
+      }
+      if (tot <= 1e-9) break;
+      let used = 0;
+      for (let c = 0; c < C; c++) {
+        if (rem[c] <= 0) continue;
+        let w = 1;
+        if (policy === 'margin') w = Math.pow(cats[c].margin, 3);
+        const take = Math.min(rem[c], left * (rem[c] * w) / tot);
+        alloc[c] += take; rem[c] -= take; used += take;
+      }
+      left -= used;
+      if (used <= 1e-9) break;
+    }
+    return alloc;
+  }
+
+  /* --------------------------- 默认参数 --------------------------- */
+  const DEFAULTS = {
+    days: 120,
+    stores: 6,             // 门店数
+    categories: 4,         // 品类数
+    mode: 'pooled',        // pooled | decentralized | hybrid
+    allocPolicy: 'margin', // margin | equal | proportional（工厂产能分给品类的规则）
+    dcLead: 2,             // 区域仓 → 门店 配送延迟（天）
+    factoryLead: 7,        // 工厂 → 区域仓 供货提前期（天）
+    cover: 5,              // 目标库存覆盖天数（两种模式统一口径，保证可比）
+    frontDays: 1,          // 集中模式下门店前置库存额外天数
+    dcSafetyZ: 1.28,       // 集中模式：区域仓安全库存系数
+    storeSafetyZ: 1.28,    // 分散模式：门店安全库存系数
+    capacity: 1000,        // 工厂日产能（件/天，跨品类共享）
+    demandBase: 40,        // 单店单品类日均需求（件/天）
+    demandVol: 12,         // 单店单品类需求标准差
+    autocorr: 0.3,         // 需求自相关
+    storeCorr: 0,          // 门店需求共同因子（0=完全独立，1=完全同步）→ 合并库存收益的边界
+    subProb: 0.6,          // 缺货时被替代品类满足的概率
+    subLoss: 4,            // 换货损失（元/件）
+    holdingCost: 0.6,      // 单位持有成本（元/件·天）
+    stockoutCost: 12,      // 单位缺货惩罚（元/件）
+    orderCost: 40,         // 门店每次下单固定成本（分散模式）
+    dcOrderCost: 200,      // 区域仓每次向工厂下单固定成本
+    shipCost: 1.5,         // 配送成本（元/件，DC→门店）
+    backlogCarry: 0.3,     // 未满足需求中顺延到下一天的比例
+    dcOutage: 0,           // DC 停摆天数（0=不设故障；停摆期间 DC 无法发货）
+    outageAt: 0.5,         // 停摆发生时刻（仿真进度的比例）
+    seed: 20260904,
+  };
+
+  const MODES = {
+    pooled: {
+      label: '区域集中备货',
+      desc: '库存集中在区域仓。DC 掌握终端需求汇总信号，按需求量比例向各店配货；DC 断货时按需求量比例 rationing。' +
+        '安全库存只有一份（合并方差，√N 效应），但 DC 一旦停摆，全网一起断货——单点故障风险被放大。',
+    },
+    decentralized: {
+      label: '门店分散备货',
+      desc: '每店按自己观察到的需求自行决策、自持安全库存，区域仓只当供应商。门店自主、单店故障不连坐，' +
+        '但安全库存是门店数的倍数，总库存高，且门店订单叠加会一路放大到工厂。',
+    },
+    hybrid: {
+      label: '混合模式',
+      desc: '区域仓集中补货 + 门店保留少量前置库存。既压低总库存，又缓解配送延迟与 DC 故障造成的门店空窗；代价是两处都要备货。',
+    },
+  };
+
+  const ALLOC_POLICIES = {
+    margin: { label: '按毛利优先', desc: '产能紧张时优先生产高毛利品类，牺牲低毛利品类的供应——常见的商业取舍，会造成品类间服务水平差异。' },
+    equal: { label: '平均分配', desc: '各品类均分产能，看似公平，但忽略需求差异，会让畅销品与滞销品同时不足。' },
+    proportional: { label: '按订单比例', desc: '按各品类订单量比例分配产能，对下游最公平，但优质产能可能被低价值订单占据。' },
+  };
+
+  const CATEGORY_TEMPLATES = [
+    { name: '品类A·生鲜', mult: 1.25, margin: 8,  sub: 1 },
+    { name: '品类B·日用', mult: 1.00, margin: 12, sub: 2 },
+    { name: '品类C·干货', mult: 0.70, margin: 16, sub: 3 },
+    { name: '品类D·冷链', mult: 0.45, margin: 20, sub: 0 },
+    { name: '品类E·家清', mult: 1.10, margin: 10, sub: 1 },
+    { name: '品类F·零食', mult: 0.85, margin: 14, sub: 2 },
+  ];
+
+  const STORE_FACTORS = [1.30, 1.05, 0.85, 1.15, 0.65, 1.40, 0.95, 1.10, 0.75, 1.22, 0.90, 1.00];
+
+  function buildCats(cfg) {
+    const out = [];
+    for (let c = 0; c < cfg.categories; c++) {
+      const t = CATEGORY_TEMPLATES[c % CATEGORY_TEMPLATES.length];
+      out.push({
+        name: t.name, mult: t.mult, margin: t.margin,
+        subIndex: c < CATEGORY_TEMPLATES.length ? t.sub : (c + 1) % cfg.categories,
+      });
+    }
+    return out;
+  }
+
+  /* =================================================================
+   *  simulateNetwork(cfg) —— 三级网络仿真
+   * ================================================================= */
+  function simulateNetwork(over) {
+    const cfg = Object.assign({}, DEFAULTS, over || {});
+    const days = Math.max(10, Math.round(cfg.days));
+    // 启动预热：网络刚建立时管道还没转起来，开局会有一轮「补库存」的假冲击。
+    // 先跑 WARMUP 天把系统带到稳态，再开始正式记录，指标与图表才干净。
+    const WARMUP = 45;
+    const total = days + WARMUP;
+    const N = Math.max(1, Math.min(12, Math.round(cfg.stores)));
+    const C = Math.max(2, Math.min(6, Math.round(cfg.categories)));
+    const cats = buildCats(cfg);
+    const rnd = mulberry32(cfg.seed >>> 0);
+    const mode = MODES[cfg.mode] ? cfg.mode : 'pooled';
+
+    const sF = [];
+    for (let s = 0; s < N; s++) sF.push(STORE_FACTORS[s % STORE_FACTORS.length]);
+
+    const meanSC = [];
+    for (let s = 0; s < N; s++) {
+      const row = [];
+      for (let c = 0; c < C; c++) row.push(cfg.demandBase * sF[s] * cats[c].mult);
+      meanSC.push(row);
+    }
+    const catRateMean = [];
+    for (let c = 0; c < C; c++) {
+      let r = 0;
+      for (let s = 0; s < N; s++) r += meanSC[s][c];
+      catRateMean.push(r);
+    }
+    const totalRateMean = catRateMean.reduce((a, b) => a + b, 0);
+
+    /* ---------------------------- 状态 ---------------------------- */
+    const storeOH = [], storeBL = [], storeArr = [], storeOpen = [];
+    for (let s = 0; s < N; s++) {
+      storeOH.push(new Array(C).fill(0));
+      storeBL.push(new Array(C).fill(0));
+      storeOpen.push(new Array(C).fill(0));   // 已向 DC 下单但还没发出的部分（欠货台账）
+      storeArr.push(Array.from({ length: C }, () => ({})));
+    }
+    const dcOH = new Array(C).fill(0);
+    const dcBacklog = new Array(C).fill(0);   // 工厂欠交（产能不足未生产的部分）
+    const dcArr = [];
+    for (let c = 0; c < C; c++) dcArr.push({});
+
+    // 初始库存（按 base-stock 逻辑给一个合理起点）
+    // decentralized：门店自持 base-stock（DC 提前期 + 覆盖天数 + 安全库存）
+    // pooled / hybrid：门店只留「实物前置库存」，必须覆盖配送提前期，否则每次到货前都有缺口
+    for (let s = 0; s < N; s++) {
+      for (let c = 0; c < C; c++) {
+        const front = mode === 'decentralized'
+          ? (cfg.dcLead + cfg.cover)
+          : (cfg.dcLead + (mode === 'hybrid' ? Math.max(cfg.frontDays, 2) : cfg.frontDays));
+        storeOH[s][c] = meanSC[s][c] * front;
+      }
+    }
+    const dcCover = mode === 'hybrid' ? cfg.cover * 0.5 : cfg.cover;
+    for (let c = 0; c < C; c++) {
+      dcOH[c] = catRateMean[c] * (mode === 'decentralized'
+        ? (cfg.factoryLead + cfg.dcLead) * 0.8
+        : dcCover);
+    }
+    // 预置工厂→DC 的在途管道（等于「已排产在路上」的货），
+    // 否则开局 DC 会一次性下单 7 天的量，撞上产能上限并造成启动期假断货
+    for (let c = 0; c < C; c++) {
+      for (let k = 1; k <= cfg.factoryLead + 1; k++) {
+        dcArr[c][k] = (dcArr[c][k] || 0) + catRateMean[c];
+      }
+    }
+    // 集中/混合模式：预置 DC→门店 的在途（DC 的补货已经在路上）
+    // 这样开局的补货节奏就是稳态节奏，不会出现一次性大额补货
+    if (mode !== 'decentralized') {
+      for (let s = 0; s < N; s++) {
+        for (let c = 0; c < C; c++) {
+          for (let k = 1; k <= cfg.dcLead + 1; k++) {
+            storeArr[s][c][k] = (storeArr[s][c][k] || 0) + meanSC[s][c];
+          }
+        }
+      }
+      // 已经发出去的货从 DC 现货里扣除
+      for (let c = 0; c < C; c++) {
+        dcOH[c] = Math.max(0, catRateMean[c] * (dcCover - cfg.dcLead));
+      }
+    }
+
+    const devSC = [];
+    for (let s = 0; s < N; s++) devSC.push(new Array(C).fill(0));
+
+    /* ---------------------------- 历史 ---------------------------- */
+    const histTotal = [], histStore = [], histStoreCat = [], histCatTotal = [];
+    const histDcOrder = [], histProd = [], histStoreOrder = [], histShip = [], histFill = [];
+    const histProdCat = [], histDcInvCat = [], histDcOrderCat = [], histBacklogCat = [];
+
+    let cumHold = 0, cumLost = 0, cumSub = 0, cumOrder = 0, cumDcOrder = 0, cumShip = 0;
+    let cumDemandUnits = 0, cumServedUnits = 0;
+    let orderCount = 0, dcOrderCount = 0;
+    let lostUnits = 0, subUnits = 0, capShortUnits = 0, unmetTotal = 0;
+
+    const rows = [];
+    const catFillOwn = new Array(C).fill(0), catDemand = new Array(C).fill(0);
+    const catSub = new Array(C).fill(0);
+    const storeFill = new Array(N).fill(0), storeDemand = new Array(N).fill(0);
+    const catInvSum = new Array(C).fill(0), catInvN = new Array(C).fill(0);
+
+    const rho = cfg.autocorr;
+    const innov = Math.sqrt(Math.max(0, 1 - rho * rho));
+    const corr = Math.max(0, Math.min(1, cfg.storeCorr));
+    const idioW = Math.sqrt(Math.max(0, 1 - corr * corr));
+
+    const outageStart = WARMUP + Math.floor(days * cfg.outageAt);
+    const outageEnd = outageStart + Math.max(0, Math.round(cfg.dcOutage));
+    let outageDemand = 0, outageServed = 0;
+
+    for (let t = 0; t < total; t++) {
+      if (t === WARMUP) {
+        // 预热结束：累计量清零，只统计正式记录窗口（days 天）
+        cumHold = cumLost = cumSub = cumOrder = cumDcOrder = cumShip = 0;
+        cumDemandUnits = cumServedUnits = 0;
+        lostUnits = 0; subUnits = 0; unmetTotal = 0;
+        orderCount = 0; dcOrderCount = 0;
+        outageDemand = 0; outageServed = 0;
+        for (let c = 0; c < C; c++) { catFillOwn[c] = 0; catDemand[c] = 0; catSub[c] = 0; catInvSum[c] = 0; catInvN[c] = 0; }
+        for (let s = 0; s < N; s++) { storeFill[s] = 0; storeDemand[s] = 0; }
+      }
+      const inOutage = cfg.dcOutage > 0 && t >= outageStart && t < outageEnd;
+
+      /* --- 0. 到货入库 --- */
+      for (let s = 0; s < N; s++) {
+        for (let c = 0; c < C; c++) {
+          const q = storeArr[s][c][t];
+          if (q) { storeOH[s][c] += q; delete storeArr[s][c][t]; }
+        }
+      }
+      for (let c = 0; c < C; c++) {
+        const q = dcArr[c][t];
+        if (q) { dcOH[c] += q; delete dcArr[c][t]; }
+      }
+
+      /* --- 1. 需求（AR(1) + 门店共同因子）--- */
+      const demSC = [];
+      const demStoreCat = [];
+      const zCommon = [];
+      for (let c = 0; c < C; c++) zCommon.push(gauss(rnd));
+      let totalDemand = 0;
+      const storeDemandToday = new Array(N).fill(0);
+      const catDemandToday = new Array(C).fill(0);
+      for (let s = 0; s < N; s++) {
+        const row = [], rowC = [];
+        for (let c = 0; c < C; c++) {
+          const zIdio = gauss(rnd);
+          devSC[s][c] = rho * devSC[s][c] + innov * (corr * zCommon[c] + idioW * zIdio);
+          const sigma = cfg.demandVol * sF[s] * cats[c].mult;
+          let d = meanSC[s][c] + sigma * devSC[s][c];
+          if (d < 0) d = 0;
+          row.push(d); rowC.push(d);
+          totalDemand += d; storeDemandToday[s] += d; catDemandToday[c] += d;
+          catDemand[c] += d;
+        }
+        demSC.push(row); demStoreCat.push(rowC);
+      }
+      histTotal.push(totalDemand);
+      cumDemandUnits += totalDemand;
+      histStore.push(storeDemandToday);
+      histStoreCat.push(demStoreCat);
+      histCatTotal.push(catDemandToday);
+
+      /* --- 2. 门店满足需求（含跨品类替代）--- */
+      let servedTotal = 0, unmetToday = 0, subbedToday = 0;
+      for (let s = 0; s < N; s++) {
+        for (let c = 0; c < C; c++) {
+          const want = demSC[s][c] + storeBL[s][c];
+          storeBL[s][c] = 0;
+          let shippedOwn = Math.min(storeOH[s][c], want);
+          storeOH[s][c] -= shippedOwn;
+          let short = want - shippedOwn;
+
+          // 跨品类替代：缺货时用替代品类的现货顶上
+          const subCat = cats[c].subIndex;
+          let subbed = 0;
+          if (short > 0 && subCat !== c && storeOH[s][subCat] > 0) {
+            const canSub = Math.min(short, storeOH[s][subCat]);
+            for (let k = 0; k < canSub; k++) {
+              if (rnd() < cfg.subProb) { storeOH[s][subCat] -= 1; subbed++; subUnits++; }
+            }
+            short -= subbed;
+          }
+
+          const lostNow = short * (1 - cfg.backlogCarry);
+          storeBL[s][c] = short * cfg.backlogCarry;
+          lostUnits += lostNow;
+          cumLost += lostNow * cfg.stockoutCost;
+          unmetToday += short;
+          servedTotal += shippedOwn + subbed;
+
+          catFillOwn[c] += shippedOwn;
+          catSub[c] += subbed;
+          subbedToday += subbed;
+          storeFill[s] += shippedOwn + subbed;
+        }
+      }
+      unmetTotal += unmetToday;
+      cumServedUnits += servedTotal;
+      for (let s = 0; s < N; s++) storeDemand[s] += storeDemandToday[s];
+      histFill.push(totalDemand > 0 ? servedTotal / totalDemand : 1);
+      if (inOutage) { outageDemand += totalDemand; outageServed += servedTotal; }
+
+      /* --- 3. 门店补货决策（仅分散模式由门店发起）--- */
+      const orderSC = [];
+      let ordersToday = 0;
+      for (let s = 0; s < N; s++) {
+        const row = [];
+        for (let c = 0; c < C; c++) {
+          let q = 0;
+          if (mode === 'decentralized') {
+            // 门店只看自己的历史需求（信息受限）→ 估计带噪 → 订单被放大
+            const series = [];
+            for (let k = Math.max(0, histStoreCat.length - 21); k < histStoreCat.length; k++) series.push(histStoreCat[k][s][c]);
+            const est = series.length ? mean(series.slice(-7)) : meanSC[s][c];
+            const sigmaEst = Math.max(1, sd(series) || cfg.demandVol * sF[s]);
+            const target = est * (cfg.dcLead + cfg.cover) + cfg.storeSafetyZ * sigmaEst * Math.sqrt(cfg.dcLead + 1);
+            const pipe = pendingOf(storeArr[s][c], t);
+            // 库存位置 = 现货 + 在途 + 已下单未发出（后者是欠 DC 的货，不能重复下单）
+            q = Math.max(0, target - storeOH[s][c] - pipe - storeOpen[s][c]);
+          }
+          row.push(q);
+          ordersToday += q;
+        }
+        orderSC.push(row);
+      }
+      histStoreOrder.push(ordersToday);
+      if (mode === 'decentralized' && ordersToday > 0) { orderCount++; cumOrder += cfg.orderCost; }
+
+      /* --- 4. 区域仓向工厂下单（base-stock + 库存位置）--- */
+      // 先下单再看库存位置：DC 的库存位置 = 现货 + 在途 + 工厂欠交
+      // 欠交必须占位，否则同一个缺口会被重复下单，把订单量放大好几倍
+      const dcOrderC = new Array(C).fill(0);
+      for (let c = 0; c < C; c++) {
+        const series = [];
+        for (let k = Math.max(0, histCatTotal.length - 21); k < histCatTotal.length; k++) series.push(histCatTotal[k][c]);
+        const rate = series.length ? mean(series.slice(-7)) : catRateMean[c];
+        const sigmaAgg = Math.max(1, sd(series) || cfg.demandVol * Math.sqrt(N));
+        let target;
+        if (mode === 'decentralized') {
+          // 安全库存分散在门店，DC 只维持「在途流水线」所需库存位
+          target = rate * (cfg.factoryLead + cfg.dcLead);
+        } else {
+          // 集中：DC 持有周期库存 + 合并后的安全库存（一份，不是 N 份）
+          // DC 的实物周期库存 = cover 天（门店侧已备好前置库存，不在 DC 这里重复计算）
+          const coverFactor = mode === 'hybrid' ? cfg.cover * 0.5 : cfg.cover;
+          target = rate * (cfg.factoryLead + coverFactor)
+            + cfg.dcSafetyZ * sigmaAgg * Math.sqrt(cfg.factoryLead + 1);
+        }
+        const pipe = pendingOf(dcArr[c], t);
+        // 已经发给门店、还在配送途中的货同样占用 DC 的库存位置，否则会重复补货
+        let storePipe = 0;
+        for (let s = 0; s < N; s++) storePipe += pendingOf(storeArr[s][c], t);
+        // 注意：门店未满足的订单（storeOpen）不占 DC 的库存位置——那是「欠门店的货」，
+        // 由 DC 的现货去发货；若把它算进位置，DC 会因欠单而停止补货，形成死锁
+        dcOrderC[c] = Math.max(0, target - dcOH[c] - pipe - storePipe - dcBacklog[c]);
+      }
+      let dcOrderTotal = 0;
+      for (let c = 0; c < C; c++) dcOrderTotal += dcOrderC[c];
+      histDcOrder.push(dcOrderTotal);
+      if (dcOrderTotal > 0) { dcOrderCount++; cumDcOrder += cfg.dcOrderCost; }
+
+      /* --- 5. 区域仓向门店发货 --- */
+      let shippedFromDC = 0;
+      if (mode === 'decentralized') {
+        // DC 按订单履约；库存不足时按订单量比例 rationing
+        // 关键：未被满足的订单要留在「在途未发」台账上（storeOpen），
+        // 否则门店会把它当成没下过单、第二天再下一遍，订单量被凭空放大好几倍
+        for (let c = 0; c < C; c++) {
+          const wantSC = [];
+          let want = 0;
+          for (let s = 0; s < N; s++) { wantSC[s] = orderSC[s][c] + storeOpen[s][c]; want += wantSC[s]; }
+          if (want <= 0) continue;
+          const give = inOutage ? 0 : Math.min(dcOH[c], want);
+          for (let s = 0; s < N; s++) {
+            if (wantSC[s] <= 0) { storeOpen[s][c] = 0; continue; }
+            const q = give * (wantSC[s] / want);
+            if (q > 0) {
+              storeArr[s][c][t + cfg.dcLead] = (storeArr[s][c][t + cfg.dcLead] || 0) + q;
+              shippedFromDC += q;
+            }
+            storeOpen[s][c] = wantSC[s] - q;   // 尚未发出的部分继续挂在账上
+          }
+          dcOH[c] -= give;
+          cumShip += give * cfg.shipCost;
+        }
+      } else {
+        // 集中/混合：DC 统一配货（push）
+        // 关键 1：DC 用「近 7 天的实际需求率」推货，而不是平均值——否则波动大的店必然断货
+        // 关键 2：门店手里要留的是「实物库存」，不能把在途算成覆盖；在途只能覆盖它自己那几天的消耗
+        //         → 发货量 q = 目标实物库存 + 配送期消耗 − 现有 − 在途
+        for (let c = 0; c < C; c++) {
+          const needs = [];
+          let totalNeed = 0;
+          for (let s = 0; s < N; s++) {
+            const frontDays = mode === 'hybrid'
+              ? Math.max(cfg.frontDays, 2)
+              : cfg.frontDays;
+            let rate = meanSC[s][c];
+            if (histStoreCat.length > 0) {
+              const from = Math.max(0, histStoreCat.length - 7);
+              let sum = 0, n = 0;
+              for (let k = from; k < histStoreCat.length; k++) { sum += histStoreCat[k][s][c]; n++; }
+              if (n) rate = sum / n;
+            }
+            const targetPhys = rate * (cfg.dcLead + frontDays);  // 门店应当持有的实物库存（覆盖配送提前期）
+            const pipe = pendingOf(storeArr[s][c], t);
+            const need = Math.max(0, targetPhys + rate * cfg.dcLead - storeOH[s][c] - pipe);
+            needs.push(need); totalNeed += need;
+          }
+          if (totalNeed <= 0) continue;
+          const give = inOutage ? 0 : Math.min(dcOH[c], totalNeed);
+          for (let s = 0; s < N; s++) {
+            if (needs[s] <= 0) continue;
+            const q = give * (needs[s] / totalNeed);   // 按需求量比例配货
+            if (q > 0) {
+              storeArr[s][c][t + cfg.dcLead] = (storeArr[s][c][t + cfg.dcLead] || 0) + q;
+              shippedFromDC += q;
+            }
+          }
+          dcOH[c] -= give;
+          cumShip += give * cfg.shipCost;
+        }
+      }
+      histShip.push(shippedFromDC);
+
+      /* --- 6. 工厂生产（跨品类共享产能 + 分配策略）--- */
+      // 工厂先补历史欠交，再按产能分配；分配不到的部分转为欠交（不是丢掉，也不是重复下单）
+      const prodC = new Array(C).fill(0);
+      let produced = 0;
+      const reqC = dcOrderC.map((v, i) => v + dcBacklog[i]);
+      let reqTotal = 0;
+      for (let c = 0; c < C; c++) reqTotal += reqC[c];
+      if (reqTotal > 0) {
+        const cap = cfg.capacity;
+        if (cap >= reqTotal) {
+          for (let c = 0; c < C; c++) prodC[c] = reqC[c];
+        } else if (cfg.allocPolicy === 'equal') {
+          // 等额分配：每品类先拿 cap/C，吸收不完的份额再回填
+          const each = cap / C;
+          let left = cap;
+          for (let c = 0; c < C; c++) {
+            const p = Math.min(reqC[c], each);
+            prodC[c] = p; left -= p;
+          }
+          const rest = allocateCapacity(reqC.map((v, i) => v - prodC[i]), 'proportional', Math.max(0, left), cats);
+          for (let c = 0; c < C; c++) prodC[c] += rest[c];
+        } else {
+          const alloc = allocateCapacity(reqC, cfg.allocPolicy === 'margin' ? 'margin' : 'proportional', cap, cats);
+          for (let c = 0; c < C; c++) prodC[c] = alloc[c];
+        }
+      }
+      for (let c = 0; c < C; c++) {
+        produced += prodC[c];
+        if (prodC[c] > 0) dcArr[c][t + cfg.factoryLead] = (dcArr[c][t + cfg.factoryLead] || 0) + prodC[c];
+        // 欠交 = 已下单但产能不足没生产出来的部分（不能重复计入，否则会正反馈爆炸）
+        dcBacklog[c] = Math.max(0, reqC[c] - prodC[c]);
+      }
+      // 「产能不足」只统计今天新下的订单里没被生产出来的部分。
+      // 不能把历史欠交也算进来：欠交会一直挂在账上，逐日累加会把同一个缺口重复计几十次。
+      capShortUnits += Math.max(0, dcOrderTotal - produced);
+      histProd.push(produced);
+      histProdCat.push(prodC.slice());
+      histDcOrderCat.push(dcOrderC.slice());
+      histDcInvCat.push(dcOH.slice());
+      histBacklogCat.push(dcBacklog.slice());
+
+      /* --- 7. 成本与统计 --- */
+      let ohStore = 0, ohDC = 0, pipeStore = 0, pipeDC = 0;
+      for (let s = 0; s < N; s++) {
+        for (let c = 0; c < C; c++) {
+          ohStore += storeOH[s][c];
+          catInvSum[c] += storeOH[s][c]; catInvN[c]++;
+          pipeStore += pendingOf(storeArr[s][c], t);   // DC → 门店 在途（同样是公司自有库存）
+        }
+      }
+      for (let c = 0; c < C; c++) { ohDC += dcOH[c]; pipeDC += pendingOf(dcArr[c], t); } // 工厂 → DC 在途
+      // 库存口径统一为「在库 + 在途」，否则集中模式（货压在 DC 与在途）和分散模式（货压在门店）
+      // 的比较会被口径差异误导
+      const invStore = ohStore + pipeStore;
+      const invDC = ohDC + pipeDC;
+      cumHold += (invStore + invDC) * cfg.holdingCost;
+      cumSub += subbedToday * cfg.subLoss;
+
+      rows.push({
+        t: t + 1,
+        demand: totalDemand,
+        served: servedTotal,
+        unmet: unmetToday,
+        orders: ordersToday,
+        dcOrder: dcOrderTotal,
+        prod: produced,
+        ship: shippedFromDC,
+        storeInv: invStore,
+        dcInv: invDC,
+        inv: invStore + invDC,
+        outage: inOutage ? 1 : 0,
+        fill: totalDemand > 0 ? servedTotal / totalDemand : 1,
+      });
+    }
+
+    /* ------------------------- 去掉预热期，只保留正式记录窗口 ------------------------- */
+    const trim = (arr) => { arr.splice(0, WARMUP); return arr; };
+    trim(histTotal); trim(histStore); trim(histStoreCat); trim(histCatTotal);
+    trim(histDcOrder); trim(histProd); trim(histStoreOrder); trim(histShip); trim(histFill);
+    trim(histProdCat); trim(histDcInvCat); trim(histDcOrderCat); trim(histBacklogCat);
+    trim(rows);
+    for (let i = 0; i < rows.length; i++) rows[i].t = i + 1;
+
+    /* ------------------------- 指标（去启动暂态）------------------------- */
+    const warm = Math.floor(days * 0.3);
+    const tail = (arr) => arr.slice(warm);
+    const histTotalT = tail(histTotal);
+    const histDcOrderT = tail(histDcOrder);
+    const histProdT = tail(histProd);
+    const histStoreOrderT = tail(histStoreOrder);
+    const rowsT = tail(rows);
+
+    const totalDemandAll = histTotal.reduce((a, b) => a + b, 0);
+    const totalServed = cumServedUnits;          // 实际交付给顾客的件数（含补交的历史缺口）
+    const fillRate = totalDemandAll > 0 ? totalServed / totalDemandAll : 1;
+    const storeFillRates = storeFill.map((v, i) => (storeDemand[i] > 0 ? Math.min(1, v / storeDemand[i]) : 1));
+    const catFillOwnRates = catFillOwn.map((v, i) => (catDemand[i] > 0 ? Math.min(1, v / catDemand[i]) : 1));
+    const catSubRates = catSub.map((v, i) => (catDemand[i] > 0 ? v / catDemand[i] : 0));
+    const avgInvStore = mean(rowsT.map((r) => r.storeInv));
+    const avgInvDC = mean(rowsT.map((r) => r.dcInv));
+    const avgInvTotal = mean(rowsT.map((r) => r.inv));
+    const sdDemand = sd(histTotalT);
+    const sdDcOrder = sd(histDcOrderT);
+    const sdProd = sd(histProdT);
+    const varDemand = variance(histTotalT);
+    const totalCost = cumHold + cumLost + cumOrder + cumDcOrder + cumShip + cumSub;
+
+    // 安全库存：同一服务位置（DC→门店）口径对比，才能看清「合并（√N）」的收益
+    const storeSd = [];
+    for (let s = 0; s < N; s++) {
+      const ser = [];
+      for (let k = warm; k < histStore.length; k++) ser.push(histStore[k][s]);
+      storeSd.push(sd(ser));
+    }
+    const safetyStoreSamePos = storeSd.reduce((a, v) => a + cfg.storeSafetyZ * v * Math.sqrt(cfg.dcLead + 1), 0);
+    const safetyDCSamePos = cfg.dcSafetyZ * sdDemand * Math.sqrt(cfg.dcLead + 1);
+    const upstreamRisk = cfg.dcSafetyZ * sdDemand * Math.sqrt(cfg.factoryLead + 1);
+
+    const metrics = {
+      fillRate: fillRate,
+      lostUnits: lostUnits,
+      subUnits: subUnits,
+      subRate: totalDemandAll > 0 ? subUnits / totalDemandAll : 0,
+      totalCost: totalCost,
+      holdingCost: cumHold,
+      stockoutCost: cumLost,
+      orderCost: cumOrder,
+      dcOrderCost: cumDcOrder,
+      shipCost: cumShip,
+      subCost: cumSub,
+      avgInvStore: avgInvStore,
+      avgInvDC: avgInvDC,
+      avgInvTotal: avgInvTotal,
+      invDays: totalRateMean > 0 ? avgInvTotal / totalRateMean : 0,
+      turnover: avgInvTotal > 0 ? (totalServed / days) / avgInvTotal : 0,
+      sdDemand: sdDemand,
+      sdDcOrder: sdDcOrder,
+      sdProd: sdProd,
+      bullwhipDC: varDemand > 0 ? variance(histDcOrderT) / varDemand : 0,
+      bullwhipProd: varDemand > 0 ? variance(histProdT) / varDemand : 0,
+      bullwhipStore: varDemand > 0 ? variance(histStoreOrderT) / varDemand : 0,
+      capShortUnits: capShortUnits,
+      factoryBacklog: dcBacklog.reduce((a, b) => a + b, 0),
+      capacityUtil: mean(rowsT.map((r) => r.dcOrder)) > 0 ? mean(rowsT.map((r) => r.prod)) / cfg.capacity : 0,
+      orderCount: orderCount,
+      dcOrderCount: dcOrderCount,
+      totalDemand: totalDemandAll,
+      storeFillRates: storeFillRates,
+      catFillOwnRates: catFillOwnRates,
+      catSubRates: catSubRates,
+      fillSpread: Math.max.apply(null, storeFillRates) - Math.min.apply(null, storeFillRates),
+      invByCat: catInvSum.map((v, i) => (catInvN[i] ? v / catInvN[i] : 0)),
+      demandByCat: catDemand,
+      unmetTotal: unmetTotal,
+      q95Demand: quantile(histTotalT, 0.95),
+      safetyPooled: safetyDCSamePos,
+      safetyDecentral: safetyStoreSamePos,
+      safetyStoreSamePos: safetyStoreSamePos,
+      safetyDCSamePos: safetyDCSamePos,
+      safetyRatio: safetyStoreSamePos > 0 ? safetyDCSamePos / safetyStoreSamePos : 0,
+      upstreamRisk: upstreamRisk,
+      storeSd: storeSd,
+      outageFill: outageDemand > 0 ? outageServed / outageDemand : null,
+      outageDays: cfg.dcOutage,
+      totalRateMean: totalRateMean,
+    };
+
+    return {
+      days: days, rows: rows, metrics: metrics, params: cfg, mode: mode,
+      cats: cats, storeFactors: sF,
+      history: {
+        demand: histTotal, storeDemand: histStore, catDemand: histCatTotal,
+        dcOrder: histDcOrder, prod: histProd, orders: histStoreOrder,
+        ship: histShip, fill: histFill,
+        prodCat: histProdCat, dcInvCat: histDcInvCat, dcOrderCat: histDcOrderCat,
+        backlogCat: histBacklogCat,
+      },
+    };
+  }
+
+  /* =================================================================
+   *  情景对比：集中 vs 分散（不同门店数下的合并效应）
+   * ================================================================= */
+  /* 口径对齐：牛鞭倍数要对着「真正的决策流」算。
+   * 集中/混合模式 → DC 给工厂的订单（bullwhipDC）；
+   * 分散模式 → 门店给 DC 的订单合计（bullwhipStore），DC 只是履约方。 */
+  function bwOf(metrics, mode) {
+    return mode === 'decentralized' ? metrics.bullwhipStore : metrics.bullwhipDC;
+  }
+
+  function scenarioCompare(over) {
+    const cfg = Object.assign({}, DEFAULTS, over || {});
+    const storeCounts = cfg.stores >= 8 ? [1, 2, 4, 8] : [1, 2, 4, cfg.stores];
+    const uniq = Array.from(new Set(storeCounts));
+    const out = [];
+    uniq.forEach((n) => {
+      const pooled = simulateNetwork(Object.assign({}, cfg, { stores: n, mode: 'pooled' }));
+      const dec = simulateNetwork(Object.assign({}, cfg, { stores: n, mode: 'decentralized' }));
+      out.push({
+        stores: n,
+        pooled: { fill: pooled.metrics.fillRate, inv: pooled.metrics.avgInvTotal, cost: pooled.metrics.totalCost, bw: bwOf(pooled.metrics, 'pooled'), spread: pooled.metrics.fillSpread },
+        dec: { fill: dec.metrics.fillRate, inv: dec.metrics.avgInvTotal, cost: dec.metrics.totalCost, bw: bwOf(dec.metrics, 'decentralized'), spread: dec.metrics.fillSpread },
+        invRatio: dec.metrics.avgInvTotal > 0 ? pooled.metrics.avgInvTotal / dec.metrics.avgInvTotal : 0,
+        fillGap: pooled.metrics.fillRate - dec.metrics.fillRate,
+        bwGap: bwOf(dec.metrics, 'decentralized') - bwOf(pooled.metrics, 'pooled'),
+      });
+    });
+    return out;
+  }
+
+  /* =================================================================
+   *  需求相关性扫描：合并（√N）收益的边界
+   * ================================================================= */
+  function correlationScan(over) {
+    const cfg = Object.assign({}, DEFAULTS, over || {});
+    const out = [];
+    [0, 0.25, 0.5, 0.75, 1].forEach((rc) => {
+      const pooled = simulateNetwork(Object.assign({}, cfg, { storeCorr: rc, mode: 'pooled' }));
+      const dec = simulateNetwork(Object.assign({}, cfg, { storeCorr: rc, mode: 'decentralized' }));
+      out.push({
+        corr: rc,
+        pooledFill: pooled.metrics.fillRate,
+        decFill: dec.metrics.fillRate,
+        pooledInv: pooled.metrics.avgInvTotal,
+        decInv: dec.metrics.avgInvTotal,
+        safetyPooled: pooled.metrics.safetyPooled,
+        safetyDec: dec.metrics.safetyDecentral,
+      });
+    });
+    return out;
+  }
+
+  /* =================================================================
+   *  品类产能争抢：固定产能下三种分配策略的结果
+   * ================================================================= */
+  function capacityCompare(over) {
+    const cfg = Object.assign({}, DEFAULTS, over || {});
+    const out = [];
+    ['margin', 'equal', 'proportional'].forEach((pol) => {
+      const r = simulateNetwork(Object.assign({}, cfg, { allocPolicy: pol, mode: 'pooled' }));
+      out.push({
+        policy: pol,
+        label: ALLOC_POLICIES[pol].label,
+        fill: r.metrics.fillRate,
+        catFill: r.metrics.catFillOwnRates,
+        cost: r.metrics.totalCost,
+        stockoutCost: r.metrics.stockoutCost,
+        capShort: r.metrics.capShortUnits,
+        util: r.metrics.capacityUtil,
+      });
+    });
+    return out;
+  }
+
+  /* =================================================================
+   *  韧性对比：DC 停摆时，集中与分散谁更抗打
+   * ================================================================= */
+  function resilienceCompare(over) {
+    const cfg = Object.assign({}, DEFAULTS, over || {});
+    const out = [];
+    ['pooled', 'decentralized'].forEach((mode) => {
+      const normal = simulateNetwork(Object.assign({}, cfg, { dcOutage: 0, mode: mode }));
+      const broken = simulateNetwork(Object.assign({}, cfg, { dcOutage: 5, mode: mode }));
+      out.push({
+        mode: mode,
+        label: MODES[mode].label,
+        fill: normal.metrics.fillRate,
+        outageFill: broken.metrics.outageFill,
+        outageLost: broken.metrics.lostUnits - normal.metrics.lostUnits,
+        inv: normal.metrics.avgInvTotal,
+      });
+    });
+    return out;
+  }
+
+  return {
+    DEFAULTS: DEFAULTS,
+    MODES: MODES,
+    ALLOC_POLICIES: ALLOC_POLICIES,
+    CATEGORY_TEMPLATES: CATEGORY_TEMPLATES,
+    bwOf: bwOf,
+    simulateNetwork: simulateNetwork,
+    scenarioCompare: scenarioCompare,
+    correlationScan: correlationScan,
+    capacityCompare: capacityCompare,
+    resilienceCompare: resilienceCompare,
+    fmt: fmt,
+    money: money,
+    mean: mean,
+    sd: sd,
+    variance: variance,
+  };
+});
