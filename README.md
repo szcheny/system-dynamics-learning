@@ -300,7 +300,7 @@ node verify-network.js   # 区域多店多品类网络（数值 + 页面断言�
 ## 从源码仓库运行
 
 ```bash
-git clone https://github.com/happy168/system-dynamics-learning.git
+git clone https://github.com/szcheny/system-dynamics-learning.git
 cd system-dynamics-learning
 npm start
 ```
