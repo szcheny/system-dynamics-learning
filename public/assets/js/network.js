@@ -128,7 +128,8 @@
     subProb: 0.6,          // 缺货时被替代品类满足的概率
     subLoss: 4,            // 换货损失（元/件）
     holdingCost: 0.6,      // 单位持有成本（元/件·天）
-    stockoutCost: 12,      // 单位缺货惩罚（元/件）
+    stockoutCost: 12,      // 单位缺货惩罚（元/件）：客户流失 / 罚赔 / 声誉损失
+    lostSaleCost: 8,       // 未满足需求造成的销售损失（元/件）
     orderCost: 40,         // 门店每次下单固定成本（分散模式）
     dcOrderCost: 200,      // 区域仓每次向工厂下单固定成本
     shipCost: 1.5,         // 配送成本（元/件，DC→门店）
@@ -298,7 +299,7 @@
     const histDcOrder = [], histProd = [], histStoreOrder = [], histShip = [], histFill = [];
     const histProdCat = [], histDcInvCat = [], histDcOrderCat = [], histBacklogCat = [];
 
-    let cumHold = 0, cumLost = 0, cumSub = 0, cumOrder = 0, cumDcOrder = 0, cumShip = 0;
+    let cumHold = 0, cumLost = 0, cumLostSale = 0, cumSub = 0, cumOrder = 0, cumDcOrder = 0, cumShip = 0;
     let cumDemandUnits = 0, cumServedUnits = 0;
     let orderCount = 0, dcOrderCount = 0;
     let lostUnits = 0, subUnits = 0, capShortUnits = 0, unmetTotal = 0;
@@ -315,6 +316,7 @@
      * DC 订单、产量、欠交与成本；门店同理。下面的账本保证这些数字
      * 都能被单独读出来，而不是先加总再平均。 */
     const catLost = new Array(C).fill(0);            // 各品类缺货件数
+    const catLostSale = new Array(C).fill(0);         // 各品类销售损失（元）
     const catOwnShip = new Array(C).fill(0);          // 各品类用自己库存交付的件数
     const catDcInvSum = new Array(C).fill(0), catDcInvN = new Array(C).fill(0);
     const catDcOrder = new Array(C).fill(0);          // 各品类 DC 向工厂下单量
@@ -322,6 +324,7 @@
     const catBacklogSum = new Array(C).fill(0);       // 各品类工厂欠交（按天累计）
     const catShip = new Array(C).fill(0);             // 各品类 DC→门店 发货量
     const storeLost = new Array(N).fill(0);           // 各门店缺货件数
+    const storeLostSale = new Array(N).fill(0);        // 各门店销售损失（元）
     const storeSub = new Array(N).fill(0);            // 各门店换货救回件数
     const storeInvSum = new Array(N).fill(0), storeInvN = new Array(N).fill(0);
     const storeOrderUnits = new Array(N).fill(0);     // 各门店下单件数（分散模式）
@@ -354,9 +357,9 @@
         lostUnits = 0; subUnits = 0; unmetTotal = 0;
         orderCount = 0; dcOrderCount = 0;
         outageDemand = 0; outageServed = 0;
-        for (let c = 0; c < C; c++) { catFillOwn[c] = 0; catDemand[c] = 0; catSub[c] = 0; catInvSum[c] = 0; catInvN[c] = 0; catInvPipeSum[c] = 0; catLost[c] = 0; catOwnShip[c] = 0; catDcInvSum[c] = 0; catDcInvN[c] = 0; catDcOrder[c] = 0; catProd[c] = 0; catBacklogSum[c] = 0; catShip[c] = 0; }
+        for (let c = 0; c < C; c++) { catFillOwn[c] = 0; catDemand[c] = 0; catSub[c] = 0; catInvSum[c] = 0; catInvN[c] = 0; catInvPipeSum[c] = 0; catLost[c] = 0; catLostSale[c] = 0; catOwnShip[c] = 0; catDcInvSum[c] = 0; catDcInvN[c] = 0; catDcOrder[c] = 0; catProd[c] = 0; catBacklogSum[c] = 0; catShip[c] = 0; }
         for (let s = 0; s < N; s++) {
-          storeFill[s] = 0; storeDemand[s] = 0; storeLost[s] = 0; storeSub[s] = 0;
+          storeFill[s] = 0; storeDemand[s] = 0; storeLost[s] = 0; storeLostSale[s] = 0; storeSub[s] = 0;
           storeInvSum[s] = 0; storeInvN[s] = 0; storeOrderUnits[s] = 0; storeShip[s] = 0;
           for (let c = 0; c < C; c++) { scFill[s][c] = 0; scLost[s][c] = 0; scDemand[s][c] = 0; scTotal[s][c] = 0; }
         }
@@ -432,6 +435,10 @@
           storeBL[s][c] = short * cfg.backlogCarry;
           lostUnits += lostNow;
           cumLost += lostNow * cfg.stockoutCost;
+          // 销售损失：没能交付给顾客的需求 = 丢掉的营业额 + 顾客流失。
+          // 只算「缺货惩罚」而不算销售损失，会让模型认为「缺货比囤货便宜」，
+          // 于是产能一紧张就出现总成本反而下降的反常结论。
+          cumLostSale += lostNow * cfg.lostSaleCost;
           unmetToday += short;
           servedTotal += shippedOwn + subbed;
 
@@ -443,7 +450,9 @@
           // 分品类 / 分门店的独立账本
           catOwnShip[c] += shippedOwn;
           catLost[c] += lostNow;
+          catLostSale[c] += lostNow * cfg.lostSaleCost;
           storeLost[s] += lostNow;
+          storeLostSale[s] += lostNow * cfg.lostSaleCost;
           storeSub[s] += subbed;
           scFill[s][c] += shippedOwn;
           scTotal[s][c] += shippedOwn + subbed;
@@ -547,7 +556,9 @@
             if (wantSC[s] <= 0) { storeOpen[s][c] = 0; continue; }
             const q = give * (wantSC[s] / want);
             if (q > 0) {
-              storeArr[s][c][t + cfg.dcLead] = (storeArr[s][c][t + cfg.dcLead] || 0) + q;
+              // 同上：到货键至少 t+1，避免 dcLead=0 时这批货被漏在入库检查之外
+              const eta = t + Math.max(1, cfg.dcLead);
+              storeArr[s][c][eta] = (storeArr[s][c][eta] || 0) + q;
               shippedFromDC += q;
               storeShip[s] += q;
             }
@@ -576,8 +587,13 @@
               for (let k = from; k < histStoreCat.length; k++) { sum += histStoreCat[k][s][c]; n++; }
               if (n) rate = sum / n;
             }
-            const targetPhys = rate * (cfg.dcLead + frontDays);  // 门店应当持有的实物库存（覆盖配送提前期）
+            // 门店应当持有的实物库存（覆盖配送提前期 + 前置库存天数）
+            // 注意：配送提前期与前置库存天数都可能为 0，此时 targetPhys 会变成 0，
+            // 门店要货量为 0 → DC 永远不发一箱货 → 死锁（满足率 0%）。
+            // 所以目标实物库存至少要覆盖「1 天」的消耗：哪怕当天到货，也得先把货送出来。
+            const targetPhys = rate * (Math.max(1, cfg.dcLead + frontDays));
             const pipe = pendingOf(storeArr[s][c], t);
+            // 配送期内的消耗要单独加上（dcLead=0 时为 0）
             const need = Math.max(0, targetPhys + rate * cfg.dcLead - storeOH[s][c] - pipe);
             needs.push(need); totalNeed += need;
           }
@@ -587,7 +603,10 @@
             if (needs[s] <= 0) continue;
             const q = give * (needs[s] / totalNeed);   // 按需求量比例配货
             if (q > 0) {
-              storeArr[s][c][t + cfg.dcLead] = (storeArr[s][c][t + cfg.dcLead] || 0) + q;
+              // 到货键至少是 t+1：入库发生在每天的第 0 步，而发货在后面的第 5 步，
+              // 若 dcLead=0 把货写进 storeArr[t]，入库检查已经过去了，这批货会被漏掉。
+              const eta = t + Math.max(1, cfg.dcLead);
+              storeArr[s][c][eta] = (storeArr[s][c][eta] || 0) + q;
               shippedFromDC += q;
               storeShip[s] += q;
             }
@@ -627,7 +646,11 @@
       }
       for (let c = 0; c < C; c++) {
         produced += prodC[c];
-        if (prodC[c] > 0) dcArr[c][t + cfg.factoryLead] = (dcArr[c][t + cfg.factoryLead] || 0) + prodC[c];
+        // 到货键至少 t+1：入库在第 0 步、生产在第 6 步，factoryLead=0 时同理会漏货
+        if (prodC[c] > 0) {
+          const eta = t + Math.max(1, cfg.factoryLead);
+          dcArr[c][eta] = (dcArr[c][eta] || 0) + prodC[c];
+        }
         // 欠交 = 已下单但产能不足没生产出来的部分（不能重复计入，否则会正反馈爆炸）
         dcBacklog[c] = Math.max(0, reqC[c] - prodC[c]);
         catProd[c] += prodC[c];
@@ -716,7 +739,7 @@
     const sdDcOrder = sd(histDcOrderT);
     const sdProd = sd(histProdT);
     const varDemand = variance(histTotalT);
-    const totalCost = cumHold + cumLost + cumOrder + cumDcOrder + cumShip + cumSub;
+    const totalCost = cumHold + cumLost + cumLostSale + cumOrder + cumDcOrder + cumShip + cumSub;
 
     // 安全库存：同一服务位置（DC→门店）口径对比，才能看清「合并（√N）」的收益
     const storeSd = [];
@@ -749,11 +772,12 @@
       const dailyDem = dem / Math.max(1, days);
       const holdCost = (catInvPipeSum[c] + catDcInvSum[c]) * cfg.holdingCost;
       const lostCost = catLost[c] * cfg.stockoutCost;
+      const lostSaleCost = catLostSale[c];
       const subCost = catSub[c] * cfg.subLoss;
       const shipCost = catShip[c] * cfg.shipCost;
       const dcOrderCost = totalDcOrderUnits > 0
         ? cumDcOrder * (catDcOrder[c] / totalDcOrderUnits) : 0;
-      const total = holdCost + lostCost + subCost + shipCost + dcOrderCost;
+      const total = holdCost + lostCost + lostSaleCost + subCost + shipCost + dcOrderCost;
       return {
         index: c,
         name: cat.name,
@@ -780,6 +804,7 @@
         ship: catShip[c],
         holdCost: holdCost,
         lostCost: lostCost,
+        lostSaleCost: lostSaleCost,
         subCost: subCost,
         shipCost: shipCost,
         dcOrderCost: dcOrderCost,
@@ -798,11 +823,12 @@
       const dailyDem = dem / Math.max(1, days);
       const holdCost = storeInvSum[s] * cfg.holdingCost;
       const lostCost = storeLost[s] * cfg.stockoutCost;
+      const lostSaleCost = storeLostSale[s];
       const subCost = storeSub[s] * cfg.subLoss;
       const shipCost = storeShip[s] * cfg.shipCost;
       const orderCost = totalStoreOrderUnits > 0
         ? cumOrder * (storeOrderUnits[s] / totalStoreOrderUnits) : 0;
-      const total = holdCost + lostCost + subCost + shipCost + orderCost;
+      const total = holdCost + lostCost + lostSaleCost + subCost + shipCost + orderCost;
       storeMetrics.push({
         index: s,
         name: storeName(s),
@@ -821,6 +847,7 @@
         ship: storeShip[s],
         holdCost: holdCost,
         lostCost: lostCost,
+        lostSaleCost: lostSaleCost,
         subCost: subCost,
         shipCost: shipCost,
         orderCost: orderCost,
@@ -855,6 +882,7 @@
       totalCost: totalCost,
       holdingCost: cumHold,
       stockoutCost: cumLost,
+      lostSaleCost: cumLostSale,
       orderCost: cumOrder,
       dcOrderCost: cumDcOrder,
       shipCost: cumShip,

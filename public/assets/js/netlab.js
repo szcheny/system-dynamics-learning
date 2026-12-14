@@ -58,6 +58,7 @@
         { key: 'storeSafetyZ', label: '门店安全库存系数 z', min: 0, max: 3, step: 0.05, dec: 2 },
         { key: 'holdingCost', label: '单位持有成本', min: 0, max: 3, step: 0.1, dec: 1, unit: '元/件·天' },
         { key: 'stockoutCost', label: '单位缺货惩罚', min: 0, max: 50, step: 1, unit: '元/件' },
+        { key: 'lostSaleCost', label: '销售损失（未满足需求）', min: 0, max: 40, step: 1, unit: '元/件' },
         { key: 'shipCost', label: '配送成本', min: 0, max: 10, step: 0.5, dec: 1, unit: '元/件' },
         { key: 'dcOutage', label: 'DC 停摆天数', min: 0, max: 20, step: 1, unit: '天' },
       ],
@@ -182,10 +183,17 @@
     },
     {
       key: 'stockoutCost', group: '⑧ 成本', symbol: 'p', unit: '元/件', name: '单位缺货惩罚',
-      def: '客户没买到货造成的损失（流失、紧急采购、替代品差价）。',
+      def: '客户没买到货造成的<b>额外</b>损失（紧急采购、替代品差价、声誉罚赔）。',
       where: '成本 += 缺货件数 × p。',
       typical: '通常远高于单件毛利，否则企业会理性地缺货。',
       effect: 'p 越高，系统越愿意用库存换服务水平，缺货率下降但库存上升。',
+    },
+    {
+      key: 'lostSaleCost', group: '⑧ 成本', symbol: 'L', unit: '元/件', name: '销售损失（未满足需求）',
+      def: '没能交付给顾客的那部分需求，直接等于<b>丢掉的营业额 + 顾客流失</b>。',
+      where: '成本 += 未满足件数 × L。它与「缺货惩罚」是<b>两笔账</b>：惩罚是额外代价，销售损失是本来会赚到的钱没了。',
+      typical: '约等于单件毛利（8～15 元/件）。',
+      effect: '这一项不能省。若只算缺货惩罚而不算销售损失，模型会得出「缺货比囤货便宜」的荒谬结论——产能一收紧，总成本反而下降。',
     },
     {
       key: 'shipCost', group: '⑧ 成本', symbol: 'c<sub>ship</sub>', unit: '元/件', name: '配送成本',
@@ -207,7 +215,7 @@
     ['满足率 fillRate', '实际交付件数 ÷ 总需求件数（含跨品类替代救回的部分）', '越高越好。低于 99% 意味着每 100 件需求里有 1 件拿不到。'],
     ['缺货件数 lostUnits', '因缺货未满足的需求量（按 30% 顺延后仍缺的部分计入）', '最刺眼的指标：它只增不减，是这段历史留下的「欠账」。'],
     ['换货率 subRate', '跨品类替代救回的件数 ÷ 总需求', '真实的零售业里「买不到 A 就买 B」，但有换货损失与品牌损耗。'],
-    ['总成本 totalCost', '持有 + 缺货惩罚 + 门店订货 + DC 订货 + 配送 + 换货', '结构性的成本对比，才是策略选择的依据。'],
+    ['总成本 totalCost', '持有 + 缺货惩罚 + 销售损失 + 门店订货 + DC 订货 + 配送 + 换货', '结构性的成本对比，才是策略选择的依据。注意「销售损失」是没能交付给顾客的需求（丢掉的营业额），不能省——省掉它模型就会认为缺货比囤货便宜。'],
     ['平均库存天数 invDays', '（在库 + 在途）平均库存 ÷ 日均需求', '资金占用的直观尺度。提前期 7 天意味着至少有 7 天的货在路上。'],
     ['牛鞭倍数 bullwhipDC / bullwhipStore', 'Var(决策流订单) ÷ Var(总需求)。集中与混合模式看 DC 给工厂的订单，分散模式看门店给 DC 的订单合计', '>1 说明订单比需求更抖。批量订货与凑整会成倍放大它；分散模式下每个门店各自估计需求，放大最严重。'],
     ['产能利用率 capacityUtil', '实际生产 ÷ 总产能', '接近 100% 表示产能是当前瓶颈，任何波动都会直接变成缺货。'],
@@ -430,7 +438,8 @@
     host.innerHTML = [
       metricCard('满足率', pct(m.fillRate), '缺货 ' + fmtN(m.lostUnits) + ' 件 · 换货 ' + pct(m.subRate, 1),
         m.fillRate > 0.995 ? 'good' : m.fillRate > 0.98 ? 'warn' : 'bad'),
-      metricCard('总成本', money(m.totalCost), '持有 ' + money(m.holdingCost) + ' + 缺货 ' + money(m.stockoutCost), 'neutral'),
+      metricCard('总成本', money(m.totalCost), '持有 ' + money(m.holdingCost) + ' + 缺货 ' + money(m.stockoutCost) +
+        ' + 销售损失 ' + money(m.lostSaleCost), 'neutral'),
       metricCard('总库存', fmtN(m.avgInvTotal) + ' 件', fmtN(m.invDays, 1) + ' 天 · 门店 ' + fmtN(m.avgInvStore) + ' / DC ' + fmtN(m.avgInvDC), 'neutral'),
       metricCard('牛鞭倍数', '×' + bw.toFixed(1), bwSub, bw > 8 ? 'bad' : bw > 3 ? 'warn' : 'good'),
       metricCard('产能利用率', pct(m.capacityUtil, 1), '欠交 ' + fmtN(m.capShortUnits) + ' 件', m.capacityUtil > 0.97 ? 'warn' : 'neutral'),
